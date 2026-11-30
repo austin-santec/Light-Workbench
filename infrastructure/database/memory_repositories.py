@@ -42,6 +42,12 @@ from domain.database_records import (
     require_utc,
 )
 from domain.run_purpose import VALID_RUN_PURPOSES
+from domain.unit_notes import (
+    UnitNotesConflictError,
+    UnitNotesNotFoundError,
+    normalise_notes,
+    notes_match,
+)
 from infrastructure.database.run_sessions import MemoryRunSessions
 
 
@@ -96,7 +102,6 @@ class InMemoryRepositories(MemoryRunSessions):
                 part_number=spec.part_number,
                 front_panel_channel_count=count,
                 unit_model=spec.unit_model,
-                notes=spec.notes,
             )
             self.units[existing.unit_id] = updated
             return updated
@@ -151,7 +156,6 @@ class InMemoryRepositories(MemoryRunSessions):
                 switch_model=model,
                 last_reported_scpi_channel_count=count,
                 firmware_version=spec.firmware_version,
-                notes=spec.notes,
             )
             self.switches[existing.switch_id] = updated
             return updated
@@ -165,6 +169,34 @@ class InMemoryRepositories(MemoryRunSessions):
         )
         self.switches[record.switch_id] = record
         return record
+
+    def update_unit_notes(
+        self, unit_id: int, expected_notes: str | None, new_notes: str | None
+    ) -> UnitRecord:
+        """Replace unit notes only if they still equal ``expected_notes``."""
+        with self._lock:
+            existing = self.units.get(int(unit_id))
+            if existing is None:
+                raise UnitNotesNotFoundError("Unit %s was not found." % unit_id)
+            if not notes_match(existing.notes, expected_notes):
+                raise UnitNotesConflictError(existing.notes)
+            updated = replace(existing, notes=normalise_notes(new_notes))
+            self.units[existing.unit_id] = updated
+            return updated
+
+    def update_switch_notes(
+        self, switch_id: int, expected_notes: str | None, new_notes: str | None
+    ) -> SwitchRecord:
+        """Replace switch notes only if they still equal ``expected_notes``."""
+        with self._lock:
+            existing = self.switches.get(int(switch_id))
+            if existing is None:
+                raise UnitNotesNotFoundError("Switch %s was not found." % switch_id)
+            if not notes_match(existing.notes, expected_notes):
+                raise UnitNotesConflictError(existing.notes)
+            updated = replace(existing, notes=normalise_notes(new_notes))
+            self.switches[existing.switch_id] = updated
+            return updated
 
     def get_active(self, unit_id: int) -> AssignmentRecord | None:
         return next(

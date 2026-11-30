@@ -42,6 +42,10 @@ class UnitRepository(Protocol):
 
     def get_by_main_board_serial(self, main_board_serial: str) -> UnitRecord | None: ...
 
+    def update_unit_notes(
+        self, unit_id: int, expected_notes: str | None, new_notes: str | None
+    ) -> UnitRecord: ...
+
 
 class SwitchRepository(Protocol):
     def get_or_create(self, spec: SwitchSpec) -> SwitchRecord: ...
@@ -49,6 +53,10 @@ class SwitchRepository(Protocol):
     def get_switch(self, switch_id: int) -> SwitchRecord | None: ...
 
     def get_by_serial(self, switch_serial: str) -> SwitchRecord | None: ...
+
+    def update_switch_notes(
+        self, switch_id: int, expected_notes: str | None, new_notes: str | None
+    ) -> SwitchRecord: ...
 
 
 class AssignmentRepository(Protocol):

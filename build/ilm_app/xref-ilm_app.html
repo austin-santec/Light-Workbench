@@ -60,6 +60,7 @@ imports:
  &#8226;   <a href="#domain.measurement_attempts">domain.measurement_attempts</a>
  &#8226;   <a href="#domain.measurement_timing">domain.measurement_timing</a>
  &#8226;   <a href="#domain.models">domain.models</a>
+ &#8226;   <a href="#domain.operator_session">domain.operator_session</a>
  &#8226;   <a href="#domain.part_numbers">domain.part_numbers</a>
  &#8226;   <a href="#domain.raw_export">domain.raw_export</a>
  &#8226;   <a href="#domain.reference">domain.reference</a>
@@ -246,6 +247,7 @@ imports:
  &#8226;   <a href="#ui.database_status">ui.database_status</a>
  &#8226;   <a href="#ui.hardware_status">ui.hardware_status</a>
  &#8226;   <a href="#ui.live_il_reading">ui.live_il_reading</a>
+ &#8226;   <a href="#ui.operator_session">ui.operator_session</a>
  &#8226;   <a href="#ui.power_measurement_diagnostics">ui.power_measurement_diagnostics</a>
  &#8226;   <a href="#ui.reading_history">ui.reading_history</a>
  &#8226;   <a href="#ui.red_light_test">ui.red_light_test</a>
@@ -253,6 +255,7 @@ imports:
  &#8226;   <a href="#ui.switch_ip">ui.switch_ip</a>
  &#8226;   <a href="#ui.timing_profiles">ui.timing_profiles</a>
  &#8226;   <a href="#ui.unit_folder_lookup">ui.unit_folder_lookup</a>
+ &#8226;   <a href="#ui.unit_notes">ui.unit_notes</a>
  &#8226;   <a href="#uuid">uuid</a>
  &#8226;   <a href="#warnings">warnings</a>
  &#8226;   <a href="#weakref">weakref</a>
@@ -480,6 +483,7 @@ imported by:
  &#8226;   <a href="#PyQt5.QtWidgets">PyQt5.QtWidgets</a>
  &#8226;   <a href="#ilm_app.py">ilm_app.py</a>
  &#8226;   <a href="#ui.unit_folder_lookup">ui.unit_folder_lookup</a>
+ &#8226;   <a href="#ui.unit_notes">ui.unit_notes</a>
 
   </div>
 
@@ -510,6 +514,7 @@ imported by:
  &#8226;   <a href="#ui.database_status">ui.database_status</a>
  &#8226;   <a href="#ui.hardware_status">ui.hardware_status</a>
  &#8226;   <a href="#ui.live_il_reading">ui.live_il_reading</a>
+ &#8226;   <a href="#ui.operator_session">ui.operator_session</a>
  &#8226;   <a href="#ui.power_measurement_diagnostics">ui.power_measurement_diagnostics</a>
  &#8226;   <a href="#ui.reading_history">ui.reading_history</a>
  &#8226;   <a href="#ui.red_light_test">ui.red_light_test</a>
@@ -517,6 +522,7 @@ imported by:
  &#8226;   <a href="#ui.switch_ip">ui.switch_ip</a>
  &#8226;   <a href="#ui.timing_profiles">ui.timing_profiles</a>
  &#8226;   <a href="#ui.unit_folder_lookup">ui.unit_folder_lookup</a>
+ &#8226;   <a href="#ui.unit_notes">ui.unit_notes</a>
 
   </div>
 
@@ -558,6 +564,7 @@ imported by:
  &#8226;   <a href="#application.replacement_analysis_persistence">application.replacement_analysis_persistence</a>
  &#8226;   <a href="#application.replacement_persistence_workflow">application.replacement_persistence_workflow</a>
  &#8226;   <a href="#application.run_lifecycle_workflow">application.run_lifecycle_workflow</a>
+ &#8226;   <a href="#application.unit_notes_workflow">application.unit_notes_workflow</a>
  &#8226;   <a href="#application.unit_switch_workflow">application.unit_switch_workflow</a>
  &#8226;   <a href="#config.database_config">config.database_config</a>
  &#8226;   <a href="#domain.coc_preparation">domain.coc_preparation</a>
@@ -570,6 +577,7 @@ imported by:
  &#8226;   <a href="#domain.reference_catalog">domain.reference_catalog</a>
  &#8226;   <a href="#domain.run_purpose">domain.run_purpose</a>
  &#8226;   <a href="#domain.run_status">domain.run_status</a>
+ &#8226;   <a href="#domain.unit_notes">domain.unit_notes</a>
  &#8226;   <a href="#domain.unit_switch_assignments">domain.unit_switch_assignments</a>
  &#8226;   <a href="#et_xmlfile.xmlfile">et_xmlfile.xmlfile</a>
  &#8226;   <a href="#infrastructure.database.connection">infrastructure.database.connection</a>
@@ -588,6 +596,7 @@ imported by:
  &#8226;   <a href="#ui.database_reports">ui.database_reports</a>
  &#8226;   <a href="#ui.database_status">ui.database_status</a>
  &#8226;   <a href="#ui.timing_profiles">ui.timing_profiles</a>
+ &#8226;   <a href="#ui.unit_notes">ui.unit_notes</a>
 
   </div>
 
@@ -1651,6 +1660,7 @@ imported by:
  &#8226;   <a href="#application.run_start">application.run_start</a>
  &#8226;   <a href="#application.support_logging">application.support_logging</a>
  &#8226;   <a href="#application.timing">application.timing</a>
+ &#8226;   <a href="#application.unit_notes_workflow">application.unit_notes_workflow</a>
  &#8226;   <a href="#application.unit_switch_workflow">application.unit_switch_workflow</a>
 
   </div>
@@ -1756,6 +1766,7 @@ imports:
  &#8226;   <a href="#application.replacement_analysis_persistence">application.replacement_analysis_persistence</a>
  &#8226;   <a href="#application.replacement_persistence_workflow">application.replacement_persistence_workflow</a>
  &#8226;   <a href="#application.run_lifecycle_workflow">application.run_lifecycle_workflow</a>
+ &#8226;   <a href="#application.unit_notes_workflow">application.unit_notes_workflow</a>
  &#8226;   <a href="#application.unit_switch_workflow">application.unit_switch_workflow</a>
  &#8226;   <a href="#contextlib">contextlib</a>
  &#8226;   <a href="#dataclasses">dataclasses</a>
@@ -2331,6 +2342,26 @@ imported by:
  &#8226;   <a href="#application.run_start">application.run_start</a>
  &#8226;   <a href="#ui.live_il_reading">ui.live_il_reading</a>
  &#8226;   <a href="#ui.power_measurement_diagnostics">ui.power_measurement_diagnostics</a>
+
+  </div>
+
+</div>
+
+<div class="node">
+  <a name="application.unit_notes_workflow"></a>
+  <a target="code" href="///C:/Users/Austin/Documents/Python%20Stuff/ILM%20Python%20Testing/application/unit_notes_workflow.py" type="text/plain"><tt>application.unit_notes_workflow</tt></a>
+<span class="moduletype">SourceModule</span>  <div class="import">
+imports:
+    <a href="#__future__">__future__</a>
+ &#8226;   <a href="#application">application</a>
+ &#8226;   <a href="#datetime">datetime</a>
+ &#8226;   <a href="#domain.database_records">domain.database_records</a>
+ &#8226;   <a href="#domain.unit_notes">domain.unit_notes</a>
+
+  </div>
+  <div class="import">
+imported by:
+    <a href="#application.database_primary_workflow">application.database_primary_workflow</a>
 
   </div>
 
@@ -4400,6 +4431,7 @@ imported by:
  &#8226;   <a href="#domain.measurement_attempts">domain.measurement_attempts</a>
  &#8226;   <a href="#domain.measurement_timing">domain.measurement_timing</a>
  &#8226;   <a href="#domain.models">domain.models</a>
+ &#8226;   <a href="#domain.operator_session">domain.operator_session</a>
  &#8226;   <a href="#domain.part_numbers">domain.part_numbers</a>
  &#8226;   <a href="#domain.reference">domain.reference</a>
  &#8226;   <a href="#domain.reference_catalog">domain.reference_catalog</a>
@@ -4462,6 +4494,7 @@ imported by:
  &#8226;   <a href="#application.run_lifecycle_workflow">application.run_lifecycle_workflow</a>
  &#8226;   <a href="#application.run_session_timing">application.run_session_timing</a>
  &#8226;   <a href="#application.support_logging">application.support_logging</a>
+ &#8226;   <a href="#application.unit_notes_workflow">application.unit_notes_workflow</a>
  &#8226;   <a href="#application.unit_switch_workflow">application.unit_switch_workflow</a>
  &#8226;   <a href="#calendar">calendar</a>
  &#8226;   <a href="#domain.coc_preparation">domain.coc_preparation</a>
@@ -4475,6 +4508,7 @@ imported by:
  &#8226;   <a href="#domain.run_status">domain.run_status</a>
  &#8226;   <a href="#domain.support_events">domain.support_events</a>
  &#8226;   <a href="#domain.timing">domain.timing</a>
+ &#8226;   <a href="#domain.unit_notes">domain.unit_notes</a>
  &#8226;   <a href="#email.utils">email.utils</a>
  &#8226;   <a href="#hardware.optical_switch">hardware.optical_switch</a>
  &#8226;   <a href="#http.cookiejar">http.cookiejar</a>
@@ -4502,6 +4536,7 @@ imported by:
  &#8226;   <a href="#ui.database_reports">ui.database_reports</a>
  &#8226;   <a href="#ui.power_measurement_diagnostics">ui.power_measurement_diagnostics</a>
  &#8226;   <a href="#ui.support_logs">ui.support_logs</a>
+ &#8226;   <a href="#ui.unit_notes">ui.unit_notes</a>
  &#8226;   <a href="#xmlrpc.client">xmlrpc.client</a>
 
   </div>
@@ -4602,6 +4637,7 @@ imported by:
  &#8226;   <a href="#domain.measurement_attempts">domain.measurement_attempts</a>
  &#8226;   <a href="#domain.measurement_timing">domain.measurement_timing</a>
  &#8226;   <a href="#domain.models">domain.models</a>
+ &#8226;   <a href="#domain.operator_session">domain.operator_session</a>
  &#8226;   <a href="#domain.part_numbers">domain.part_numbers</a>
  &#8226;   <a href="#domain.raw_export">domain.raw_export</a>
  &#8226;   <a href="#domain.reference">domain.reference</a>
@@ -4614,6 +4650,7 @@ imported by:
  &#8226;   <a href="#domain.run_status">domain.run_status</a>
  &#8226;   <a href="#domain.support_events">domain.support_events</a>
  &#8226;   <a href="#domain.timing">domain.timing</a>
+ &#8226;   <a href="#domain.unit_notes">domain.unit_notes</a>
  &#8226;   <a href="#domain.unit_switch_assignments">domain.unit_switch_assignments</a>
  &#8226;   <a href="#domain.wavelengths">domain.wavelengths</a>
 
@@ -4696,6 +4733,7 @@ imported by:
  &#8226;   <a href="#application.replacement_persistence_workflow">application.replacement_persistence_workflow</a>
  &#8226;   <a href="#application.run_lifecycle_workflow">application.run_lifecycle_workflow</a>
  &#8226;   <a href="#application.run_session_timing">application.run_session_timing</a>
+ &#8226;   <a href="#application.unit_notes_workflow">application.unit_notes_workflow</a>
  &#8226;   <a href="#application.unit_switch_workflow">application.unit_switch_workflow</a>
  &#8226;   <a href="#domain.database_run_lifecycle">domain.database_run_lifecycle</a>
  &#8226;   <a href="#domain.effective_replacement_analysis">domain.effective_replacement_analysis</a>
@@ -5025,6 +5063,24 @@ imported by:
 </div>
 
 <div class="node">
+  <a name="domain.operator_session"></a>
+  <a target="code" href="///C:/Users/Austin/Documents/Python%20Stuff/ILM%20Python%20Testing/domain/operator_session.py" type="text/plain"><tt>domain.operator_session</tt></a>
+<span class="moduletype">SourceModule</span>  <div class="import">
+imports:
+    <a href="#dataclasses">dataclasses</a>
+ &#8226;   <a href="#domain">domain</a>
+
+  </div>
+  <div class="import">
+imported by:
+    <a href="#ilm_app.py">ilm_app.py</a>
+ &#8226;   <a href="#ui.operator_session">ui.operator_session</a>
+
+  </div>
+
+</div>
+
+<div class="node">
   <a name="domain.part_numbers"></a>
   <a target="code" href="///C:/Users/Austin/Documents/Python%20Stuff/ILM%20Python%20Testing/domain/part_numbers.py" type="text/plain"><tt>domain.part_numbers</tt></a>
 <span class="moduletype">SourceModule</span>  <div class="import">
@@ -5299,6 +5355,27 @@ imported by:
     <a href="#domain">domain</a>
  &#8226;   <a href="#domain.reporting">domain.reporting</a>
  &#8226;   <a href="#ilm_app.py">ilm_app.py</a>
+
+  </div>
+
+</div>
+
+<div class="node">
+  <a name="domain.unit_notes"></a>
+  <a target="code" href="///C:/Users/Austin/Documents/Python%20Stuff/ILM%20Python%20Testing/domain/unit_notes.py" type="text/plain"><tt>domain.unit_notes</tt></a>
+<span class="moduletype">SourceModule</span>  <div class="import">
+imports:
+    <a href="#__future__">__future__</a>
+ &#8226;   <a href="#datetime">datetime</a>
+ &#8226;   <a href="#domain">domain</a>
+
+  </div>
+  <div class="import">
+imported by:
+    <a href="#application.unit_notes_workflow">application.unit_notes_workflow</a>
+ &#8226;   <a href="#infrastructure.database.memory_repositories">infrastructure.database.memory_repositories</a>
+ &#8226;   <a href="#infrastructure.database.sql_repositories">infrastructure.database.sql_repositories</a>
+ &#8226;   <a href="#ui.unit_notes">ui.unit_notes</a>
 
   </div>
 
@@ -9897,6 +9974,7 @@ imports:
  &#8226;   <a href="#decimal">decimal</a>
  &#8226;   <a href="#domain.database_records">domain.database_records</a>
  &#8226;   <a href="#domain.run_purpose">domain.run_purpose</a>
+ &#8226;   <a href="#domain.unit_notes">domain.unit_notes</a>
  &#8226;   <a href="#infrastructure.database">infrastructure.database</a>
  &#8226;   <a href="#infrastructure.database.run_sessions">infrastructure.database.run_sessions</a>
  &#8226;   <a href="#threading">threading</a>
@@ -10037,6 +10115,7 @@ imports:
  &#8226;   <a href="#datetime">datetime</a>
  &#8226;   <a href="#decimal">decimal</a>
  &#8226;   <a href="#domain.database_records">domain.database_records</a>
+ &#8226;   <a href="#domain.unit_notes">domain.unit_notes</a>
  &#8226;   <a href="#infrastructure.database">infrastructure.database</a>
  &#8226;   <a href="#infrastructure.database.connection">infrastructure.database.connection</a>
  &#8226;   <a href="#infrastructure.database.run_sessions">infrastructure.database.run_sessions</a>
@@ -19216,6 +19295,7 @@ imported by:
  &#8226;   <a href="#ui.database_status">ui.database_status</a>
  &#8226;   <a href="#ui.hardware_status">ui.hardware_status</a>
  &#8226;   <a href="#ui.live_il_reading">ui.live_il_reading</a>
+ &#8226;   <a href="#ui.operator_session">ui.operator_session</a>
  &#8226;   <a href="#ui.power_measurement_diagnostics">ui.power_measurement_diagnostics</a>
  &#8226;   <a href="#ui.reading_history">ui.reading_history</a>
  &#8226;   <a href="#ui.red_light_test">ui.red_light_test</a>
@@ -19223,6 +19303,7 @@ imported by:
  &#8226;   <a href="#ui.switch_ip">ui.switch_ip</a>
  &#8226;   <a href="#ui.timing_profiles">ui.timing_profiles</a>
  &#8226;   <a href="#ui.unit_folder_lookup">ui.unit_folder_lookup</a>
+ &#8226;   <a href="#ui.unit_notes">ui.unit_notes</a>
 
   </div>
 
@@ -19397,6 +19478,24 @@ imported by:
 </div>
 
 <div class="node">
+  <a name="ui.operator_session"></a>
+  <a target="code" href="///C:/Users/Austin/Documents/Python%20Stuff/ILM%20Python%20Testing/ui/operator_session.py" type="text/plain"><tt>ui.operator_session</tt></a>
+<span class="moduletype">SourceModule</span>  <div class="import">
+imports:
+    <a href="#PyQt5.QtWidgets">PyQt5.QtWidgets</a>
+ &#8226;   <a href="#domain.operator_session">domain.operator_session</a>
+ &#8226;   <a href="#ui">ui</a>
+
+  </div>
+  <div class="import">
+imported by:
+    <a href="#ilm_app.py">ilm_app.py</a>
+
+  </div>
+
+</div>
+
+<div class="node">
   <a name="ui.power_measurement_diagnostics"></a>
   <a target="code" href="///C:/Users/Austin/Documents/Python%20Stuff/ILM%20Python%20Testing/ui/power_measurement_diagnostics.py" type="text/plain"><tt>ui.power_measurement_diagnostics</tt></a>
 <span class="moduletype">SourceModule</span>  <div class="import">
@@ -19541,6 +19640,27 @@ imports:
  &#8226;   <a href="#config.app_config">config.app_config</a>
  &#8226;   <a href="#infrastructure.coc_export">infrastructure.coc_export</a>
  &#8226;   <a href="#pathlib">pathlib</a>
+ &#8226;   <a href="#ui">ui</a>
+
+  </div>
+  <div class="import">
+imported by:
+    <a href="#ilm_app.py">ilm_app.py</a>
+
+  </div>
+
+</div>
+
+<div class="node">
+  <a name="ui.unit_notes"></a>
+  <a target="code" href="///C:/Users/Austin/Documents/Python%20Stuff/ILM%20Python%20Testing/ui/unit_notes.py" type="text/plain"><tt>ui.unit_notes</tt></a>
+<span class="moduletype">SourceModule</span>  <div class="import">
+imports:
+    <a href="#PyQt5.QtGui">PyQt5.QtGui</a>
+ &#8226;   <a href="#PyQt5.QtWidgets">PyQt5.QtWidgets</a>
+ &#8226;   <a href="#__future__">__future__</a>
+ &#8226;   <a href="#datetime">datetime</a>
+ &#8226;   <a href="#domain.unit_notes">domain.unit_notes</a>
  &#8226;   <a href="#ui">ui</a>
 
   </div>

@@ -146,6 +146,10 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\application\\timing.py',
    'PYMODULE'),
+  ('application.unit_notes_workflow',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\application\\unit_notes_workflow.py',
+   'PYMODULE'),
   ('application.unit_switch_workflow',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\application\\unit_switch_workflow.py',
@@ -410,6 +414,10 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\domain\\models.py',
    'PYMODULE'),
+  ('domain.operator_session',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\domain\\operator_session.py',
+   'PYMODULE'),
   ('domain.part_numbers',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\domain\\part_numbers.py',
@@ -457,6 +465,10 @@
   ('domain.timing',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\domain\\timing.py',
+   'PYMODULE'),
+  ('domain.unit_notes',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\domain\\unit_notes.py',
    'PYMODULE'),
   ('domain.unit_switch_assignments',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
@@ -1630,6 +1642,10 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\ui\\live_il_reading.py',
    'PYMODULE'),
+  ('ui.operator_session',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\ui\\operator_session.py',
+   'PYMODULE'),
   ('ui.power_measurement_diagnostics',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\ui\\power_measurement_diagnostics.py',
@@ -1657,6 +1673,10 @@
   ('ui.unit_folder_lookup',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\ui\\unit_folder_lookup.py',
+   'PYMODULE'),
+  ('ui.unit_notes',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\ui\\unit_notes.py',
    'PYMODULE'),
   ('urllib',
    'C:\\Users\\Austin\\AppData\\Local\\Programs\\Python\\Python311-32\\Lib\\urllib\\__init__.py',

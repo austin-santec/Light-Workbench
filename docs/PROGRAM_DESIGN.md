@@ -25,6 +25,33 @@ The current entry point is `ilm_app.py`. `ILMReadLoss.py` is an older console
 workflow and should be treated as legacy unless a change explicitly requires
 maintaining it.
 
+**Desktop operator session**
+
+Every normal desktop launch confirms tester initials and a positive station
+number in `ui/operator_session.py` before constructing the main window or
+initializing its database workflow. Initials start blank and are normalized to
+uppercase; only the last station is remembered in per-user QSettings. Exit or
+closing the startup dialog ends startup. The standalone `--check-dependencies`
+utility does not start a testing session.
+
+`domain/operator_session.py` holds the immutable current identity, injected by
+the entry point into `MainWindow`. The header displays that identity and
+`User > Change User/Station...` explicitly replaces it. Cancel preserves it.
+Changing identity is blocked during acquisition, reference calculation, leased
+hardware tools, and pending measurement/timing saves. This attribution is
+independent of Admin Mode and database authentication.
+
+Hardware Test Setup shows read-only session initials/station for a new run,
+or the original saved initials/station for a loaded run. Loading history never
+changes the current session. New runs use the session identity; continuation
+and retests retain original run identity and attribute new accepted attempts
+to the current user. A session/run mismatch explicitly offers a new run,
+continuation retaining original attribution, or cancellation. Starting a new
+run still follows the normal compatibility, criteria, and channel checks.
+New analyses and reference context use the session operator; notes and
+replacement dialogs default to that operator rather than a historical tester.
+Existing explicit operator-entry fields in those dialogs remain available.
+
 Typed, vendor-neutral domain models are defined in `domain/models.py`.
 Shared default paths and injectable path bundles are defined in
 `config/app_config.py`. Existing persistence modules retain compatibility facades
@@ -402,6 +429,17 @@ directory resolution with part-number lookup and opens only the selected unit
 directory in File Explorer. Its connected-unit prefill and manual searches
 do not modify setup fields, saved run data, or product-log files.
 
+`ui/unit_notes.py` presents unit notes stored in SQL `UNITS.notes`. It opens
+from the Run information `Unit Notes...` button for the loaded database run's
+unit, or from Tools > Unit Notes..., which finds an existing unit by
+main-board serial and never creates one. Saved notes are read-only; `Add Note`
+appends an entry headed with local time and the required `Added by` name
+(prefilled from the current session user). Only an active administrator session may rewrite
+the existing text. `application/unit_notes_workflow.py` passes the text the
+dialog loaded with every save; if another station changed it, the dialog
+reloads the latest notes and keeps the operator's draft. Note text is never
+written to support logs. Starting a run does not change unit or switch notes.
+
 `domain/hardware_connection.py` defines capability, readiness, snapshot, and
 ownership errors without importing Qt or vendor drivers. Normal-run readiness
 requires available measurement hardware (plus a separate laser when configured)
@@ -466,8 +504,8 @@ behavior.
 loaded run context, setup form, pending reading state, table, comparison,
 analysis, and run-specific controls to their startup presentation without
 deleting persisted data. It deliberately retains hardware-manager connections,
-database-health state, wavelength mode, settings, and the session-scoped
-reference bank. The action is unavailable while acquisition, reference
+database-health state, wavelength mode, settings, the current user/station,
+and the session-scoped reference bank. The action is unavailable while acquisition, reference
 calculation, or measurement persistence is active.
 
 The Power Measurement Diagnostics dialog places its in-memory variation

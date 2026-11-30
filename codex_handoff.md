@@ -193,6 +193,55 @@ observations. [TESTING_AND_RELEASE](docs/TESTING_AND_RELEASE.md) owns procedures
 
 ## Recent Implementation Records
 
+### 2026-11-23 — Desktop user/station session (uncommitted against `9d36144`)
+
+- **Approved scope / implemented:** mandatory initials and positive station
+  confirmation on every normal desktop launch; blank initials, uppercase
+  normalization, per-user last-station preference only, and Exit before database
+  initialization. Added User > Change User/Station... immediately before Help
+  and a current-identity header. `--check-dependencies` remains a standalone
+  utility. New model/dialog live in `domain/operator_session.py` and
+  `ui/operator_session.py`; `ilm_app.py` composes the session. Constructor
+  injection remains optional for existing embedded/test window callers; the
+  normal entry point always supplies a confirmed identity.
+- **Identity rules:** new hardware/database runs use the session; loaded setup
+  fields show original tester/station read-only. Clear Workspace and history
+  loads retain the session. Continue/retest mismatch offers New Run, Continue
+  Original Run, or Cancel; original run identity is never rewritten by this
+  choice. Redirected selected-channel retests retain their selected plan. New
+  accepted attempts and analyses use the current user, and reference context,
+  void actions, notes/replacement defaults and related logs use that user.
+  Existing explicit operator-entry fields in notes/replacement forms remain
+  editable. Run station remains the original station on explicit continuation;
+  no per-attempt station history or authentication mechanism was added.
+- **Busy guards:** acquisition, reference workers, leased hardware tools, pending
+  measurements/writes and timing finalization prevent a user/station change;
+  Cancel or a workspace becoming busy while the dialog is open preserves the
+  session. Device ownership/reference state is retained. No schema migration.
+- **Automated evidence:** Python 3.11 x86 `-B -m unittest discover -s tests`:
+  **864 tests OK, 12 SQL integration tests skipped**, 24.622 s. New regression
+  coverage exercises startup exit/accept, input validation, remembered station,
+  menu/change/cancel/busy guards, history and workspace separation, selected
+  retest redirection, memory-repository measurement/analysis authors and
+  notes/replacement defaults. An intermediate new test expected the shortened
+  label "Specific channels"; corrected it to the existing "Specific
+  channels/ranges" UI label. Syntax compilation used `compile()` without writing
+  bytecode. Reviewed offscreen startup and both-theme dialog/header renders;
+  explicitly registering a font in the review process was needed because the
+  initial offscreen renders omitted text. This did not change application fonts.
+  Final targeted rerun: 28 session/database UI tests passed in 0.938 s;
+  `git diff --check` passed.
+- **Documentation:** updated PROGRAM_DESIGN, PROJECT_LAYOUT, DATA_ARCHITECTURE,
+  DATABASE_ARCHITECTURE, TESTING_AND_RELEASE and ILM_READING_GUIDE. Existing unit
+  notes work and generated/build changes were preserved. No live SQL/hardware
+  tests, U: access, build, migration, commit or push performed.
+- **Pending / next action:** rebuild when requested and manually verify startup,
+  last-station confirmation, user changes, cross-user continuation/retest, saved
+  run identity/authors, Clear Workspace reference/device retention, and layout at
+  target display scaling on a controlled workstation. Real SQL/hardware and
+  packaged deployment behavior remain unverified; do not treat this as release
+  acceptance.
+
 Entries identify implementation and coverage, not fresh test runs.
 Unless explicitly stated, verification here was source/test inspection only;
 application tests, SQL connections, builds, hardware, and printer checks were
@@ -200,6 +249,7 @@ not performed during Phase 2.
 
 | Date / revision | Change and verification boundary |
 | --- | --- |
+| 2026-11-18 / uncommitted against `9d36144` | **Implemented; real SQL/manual check pending:** Fixed new database runs overwriting existing `UNITS.notes` and `SWITCHES.notes` with NULL: identity refresh in SQL and memory `get_or_create` no longer writes notes (insert of a new record still does). Added `update_unit_notes`/`update_switch_notes`, which lock the row and reject a save when stored text differs from the loaded text (`domain/unit_notes.py` conflict/not-found errors). Added Unit Notes dialog (`ui/unit_notes.py`, `application/unit_notes_workflow.py`): Run information `Unit Notes...` button for the loaded database run, and Tools > Unit Notes... serial lookup that never creates units. Saved notes are read-only; Add Note appends `[YYYY-MM-DD HH:MM] <Added by>` entries; admin mode may rewrite existing text; conflicts reload latest notes and keep the draft. Support log records only serial and changed/unchanged, never note text. **No schema change or migration.** User approved the proposal 2026-11-18 without the replacement-notes paste extra. Updated DATABASE_ARCHITECTURE, PROGRAM_DESIGN, PROJECT_LAYOUT, and IL Instructions. **Automated verified:** new `tests/test_unit_notes.py` plus additions to database UI/repository/menu tests; full Python 3.11 x86 `-B -m unittest discover -s tests`: 848 tests OK, 12 SQL integration cases skipped. First full run failed only the Tools-menu expectation, updated for the approved new entry. `git diff --check` passed. No live SQL queries/writes, hardware, build, or commit performed. **Next:** run SQL integration contract (`LWB_TEST_SQL_CONNECTION_STRING`, isolated DB) to exercise the real row-lock/notes path; manually check the dialog (add, conflict from a second station, admin edit, dark mode) in a rebuilt app; confirm a new run on a unit with notes keeps them. |
 | 2026-11-17 / uncommitted against `8d0c9bc` | **Implemented; real SQL/manual qualification pending:** Fixed recommendation-linked replacement batches rejecting their own second insert as stale. SQL and memory repositories now validate all linked source snapshots before the first write, retain transaction-local validated IDs, and continue individual map/candidate/identity/unused-link checks as inserts proceed. SQL source checks hold run and measurement locks through commit; assignment routing remains locked. Stale-source failures preserve the specific underlying reason. No schema migration is required. **Automated verified:** new memory/fake DB-API regression fixture uses 36 logical channels plus four extras and four recommendation links; fresh batches commit, genuinely changed measurement/replacement/spare sources are rejected, and later candidate/insert failures roll back. Full Python 3.11 x86 `-B -m unittest discover -s tests`: 824 tests OK, 12 SQL integration cases skipped, 17.223 s. The initial regression reproduced self-staleness; one test fixture needed resume before writing a new accepted attempt. `git diff --check` passed. No live SQL queries/writes, hardware commands, U: access, build, or commit performed. **Next:** rebuild when requested; manually validate the user's saved unit 19321 / Run 1 (run_id 32, assignment_id 18) using its saved analysis and screenshot. If the original source state is unchanged, queue all four recommendation-linked replacements and save together; reload to verify history/links and then perform the normal verification run. Do not replay physical changes already completed. A real SQL concurrency/integration check and packaged workflow check remain pending. |
 | 2026-11-13 / database maintenance at source `0b5730a` plus existing uncommitted work | **Applied and verified:** at the user's explicit request, renamed mislabeled unit `19314` to temporary serial `19314-D` in `localhost\SQLEXPRESS / LWBTestDB`. Stable identifiers remain unit_id=14, assignment_id=14, run_id=28 (Run 1), analysis_id=11. One guarded transaction updated UNITS.main_board_serial, IL_RUNS.measurement_hardware_json `$.switch.serial`, and REPLACEMENT_ANALYSES.result_details_json `$.source_snapshot.switch_serial`. The separate optical-switch record remains switch_id=13/serial `10047`. Preserved 39 measurements, one analysis/two recommendations, one assignment, zero replacements, and one timing session; no run purpose/status or measured values changed. Existing analysis fingerprint was retained, so analysis must be refreshed following the identity correction. A fresh read-only connection confirmed all three corrected identities, retained measurement count, and no remaining UNITS row named `19314`; that serial is now available for the actual unit. Initial sandbox SQL connection required an approved unrestricted Windows-authenticated retry. No application/hardware/U: changes or automated integration tests performed. **Next:** clear/reload any old UI context before testing actual `19314`; rename unit_id=14 from `19314-D` to its verified serial when the user supplies it. |
 | 2026-11-13 / uncommitted against `0b5730a` | **Implemented; mapped-drive/manual check pending:** Tools > Lookup Unit Folder opens an asynchronous serial-entry dialog. It prefills currently connected identity only; matching serial/model searches that family, other serials search OSX-100 and OSX-150. Shared `find_unit_folders` directory enumeration supplies actual validated paths, duplicate matches require explicit selection, and File Explorer opens the unit directory rather than a guessed path or Genesis child. Existing part-number lookup still requires one unambiguous match. Cancel/edit/closed-dialog request guards suppress stale launches; dark-mode result lists are styled. Updated PROGRAM_DESIGN, DATA_ARCHITECTURE, and IL Instructions. **Automated verified:** 25 focused tests passed; final Python 3.11 x86 `-B -m unittest discover -s tests`: 814 tests OK, 12 SQL integration cases skipped, 15.502 s. First full run found the menu expectation needed the approved new entry; corrected before the passing run. Read-only guards reject file opens and filesystem mutators; searches used temporary directories and Explorer launches were mocked. `git diff --check` passed. No real U: access/file modification, hardware/SQL connection, build, commit, or push performed. **Next:** manually verify the dialog and Explorer destination on the mapped share in the requested rebuilt distribution; packaged and target-monitor checks remain pending. |

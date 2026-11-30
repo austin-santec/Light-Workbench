@@ -26,6 +26,10 @@ existing imports need to remain compatible.
 
 ## Non-source content
 
+Desktop operator attribution is modeled in `domain/operator_session.py`;
+`ui/operator_session.py` owns the startup/change dialog. `ilm_app.py` composes
+the confirmed session and keeps it separate from loaded run identity.
+
 ```text
 assets/                          Application images and icon
 Templates/                       COC templates used by the exporter
@@ -95,6 +99,9 @@ packages.
   change orchestration live in `application/replacement_persistence_workflow.py`;
   its SQL-aware dialog lives in `ui/database_replacements.py`.
 - Administrator criteria INI persistence: `infrastructure/limit_profile_repository.py`.
+- Unit notes: entry formatting and conflict errors in `domain/unit_notes.py`;
+  save orchestration in `application/unit_notes_workflow.py`; dialog in
+  `ui/unit_notes.py`; optimistic SQL/memory saves in the database repositories.
 - Session-only administrator authorization and dialogs:
   `application/admin_session.py` and `ui/admin_config.py`.
 - Read-only accepted-reading history presentation and clipboard/export actions:

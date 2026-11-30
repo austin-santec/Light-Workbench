@@ -170,6 +170,12 @@ snapshot, and the prior attempt ID when it supersedes a reading. The existing
 `measurements` collection remains the latest/effective value per channel and
 continues to drive the table, analysis, raw export, and COC workflows.
 
+The desktop session user supplies the author of new accepted attempts and
+saved analyses, including retests on runs started by someone else. Original
+run tester/station remain unchanged. The current user/station is displayed in
+the header separately from the loaded run's identity; it survives workspace
+clearing and history loads. See PROGRAM_DESIGN for startup and mismatch prompts.
+
 `View Reading History...` in the Run information box is a read-only viewer for
 current and superseded attempts. It does not require connected hardware.
 Temporary live readings, rejected readings, failed readings, and diagnostic

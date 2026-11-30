@@ -157,10 +157,17 @@ class MainWindowTests(unittest.TestCase):
             "ilm_app.bundled_asset_path", return_value=None
         ), patch("ilm_app.MainWindow", return_value=window), patch(
             "ilm_app.sys.argv", ["ilm_app.py"]
+        ), patch("ilm_app.OperatorSessionDialog") as sign_in, patch(
+            "ilm_app.QSettings"
         ), patch(
             "infrastructure.database.runtime.build_database_primary_workflow",
             return_value=MagicMock(),
         ):
+            from domain.operator_session import OperatorSession
+            from PyQt5.QtWidgets import QDialog
+
+            sign_in.return_value.exec_.return_value = QDialog.Accepted
+            sign_in.return_value.identity = OperatorSession("AT", 99)
             result = app_main()
 
         self.assertEqual(result, 0)
@@ -1389,6 +1396,7 @@ class MainWindowTests(unittest.TestCase):
                 "Switch VISA Address...",
                 "Get IP...",
                 "Lookup Unit Folder...",
+                "Unit Notes...",
                 "Database Reports...",
                 "Check Dependencies...",
                 "Red Light Test...",

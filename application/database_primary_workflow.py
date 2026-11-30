@@ -27,6 +27,7 @@ from application.run_lifecycle_workflow import (
     DatabaseRunUnavailableError,
     RunLifecycleWorkflow,
 )
+from application.unit_notes_workflow import UnitNotesWorkflow
 from application.unit_switch_workflow import (
     AssignmentResolution,
     UnitSwitchAssignmentResult,
@@ -106,6 +107,7 @@ class DatabasePrimaryRunWorkflow:
         self.reporting = DatabaseReportingService(repositories, self.queries)
         self.replacements = ReplacementPersistenceWorkflow(repositories)
         self.replacement_analyses = ReplacementAnalysisPersistenceWorkflow(repositories)
+        self.unit_notes = UnitNotesWorkflow(repositories)
 
     def check_ready(self):
         return self._readiness_check()

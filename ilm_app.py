@@ -145,6 +145,7 @@ from domain.measurement_attempts import (
 )
 from domain.raw_export import MAX_COPY_DECIMAL_PLACES, format_raw_measurements
 from domain.part_numbers import parse_osx_part_number
+from domain.operator_session import LAST_STATION_SETTING, OperatorSession
 from domain.database_records import (
     MEASUREMENT_ROLE_EXTRA_CANDIDATE,
     MEASUREMENT_ROLE_LOGICAL_CHANNEL,
@@ -227,6 +228,8 @@ from ui.database_replacements import DatabaseReplacementDialog
 from ui.database_status import DatabaseStatusIndicator
 from ui.collapsible_group_box import CollapsibleGroupBox
 from ui.unit_folder_lookup import UnitFolderLookupDialog
+from ui.unit_notes import UnitNotesDialog
+from ui.operator_session import OperatorSessionDialog
 from domain.support_events import SupportEventCategory, SupportLogLevel
 from config.app_config import DEFAULT_PATHS
 from domain.measurement_timing import (
@@ -864,8 +867,12 @@ class MainWindow(QMainWindow):
         database_settings=None,
         database_health_probe=None,
         database_health_task_runner=None,
+        operator_session: OperatorSession | None = None,
     ):
         super().__init__()
+        # The normal GUI entry point always supplies a confirmed session.
+        # Optional injection preserves embedded/test window construction.
+        self.operator_session = operator_session
         self.support_logger = support_logger or get_support_logging_service()
         self.current_run_workflow = None
         self._post_run_recommendation_prompt_workflow_id = None
@@ -1058,6 +1065,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(APP_NAME)
         self.resize(1120, 720)
         self._build_ui()
+        self._refresh_operator_session_display()
         self.database_health_monitor.state_changed.connect(
             self._database_health_state_changed
         )
@@ -1587,7 +1595,9 @@ class MainWindow(QMainWindow):
         self._station_editable = bool(editable)
         if hasattr(self, "hardware_station_number"):
             self.hardware_station_number.setEnabled(
-                self._station_editable and not self.hardware_run_active
+                self._station_editable
+                and not self.hardware_run_active
+                and self.operator_session is None
             )
 
     def _station_number_selection_changed(self, value):
@@ -1611,7 +1621,127 @@ class MainWindow(QMainWindow):
         return value if value > 0 else None
 
     def _restore_station_session_default(self):
+        if self.operator_session is not None:
+            self.hardware_tested_by.setText(self.operator_session.initials)
+            self._set_station_number(
+                self.operator_session.station_number, editable=False
+            )
+            return
         self._set_station_number(self._station_session_default, editable=True)
+
+    def _operator_initials(self) -> str:
+        """Attribute new actions to the session, never a loaded run's author."""
+        if self.operator_session is not None:
+            return self.operator_session.initials
+        return self.hardware_tested_by.text().strip()
+
+    def _operator_session_busy(self) -> bool:
+        return bool(
+            self.hardware_run_active
+            or self.reference_controller.thread is not None
+            or self.reference_controller.worker is not None
+            or self._database_write_request_in_flight
+            or self.database_pending_measurement is not None
+            or self._pending_timing_finish is not None
+            or self._pending_timing_start is not None
+            or any(
+                self.hardware_connection_manager.snapshot(capability).owner
+                for capability in HardwareCapability
+            )
+        )
+
+    def _refresh_operator_session_display(self) -> None:
+        identity = self.operator_session
+        self.operator_session_label.setText(
+            "User: %s  |  Station: %s" % (identity.initials, identity.station_number)
+            if identity is not None else "User / Station: not set"
+        )
+        self.hardware_tested_by.setReadOnly(identity is not None)
+        if identity is not None:
+            self._restore_operator_setup()
+
+    def _restore_operator_setup(self) -> None:
+        if self.run_data is None:
+            self._restore_station_session_default()
+        else:
+            self.hardware_tested_by.setText(
+                self.run_data.metadata.get("Tested by", "")
+            )
+            self._set_station_number(
+                self.run_data.metadata.get("Station number"), editable=False
+            )
+
+    def change_operator_session(self) -> None:
+        if self._operator_session_busy():
+            QMessageBox.information(
+                self, "User / Station is busy",
+                "Finish the active acquisition, reference calculation, hardware "
+                "tool, or pending database save before changing user or station.",
+            )
+            return
+        identity = self.operator_session
+        dialog = OperatorSessionDialog(
+            initials=identity.initials if identity else "",
+            station_number=identity.station_number if identity else 0,
+            parent=self,
+        )
+        if dialog.exec_() != QDialog.Accepted or dialog.identity is None:
+            return
+        # Recheck after the modal event loop, which can process worker signals.
+        if self._operator_session_busy():
+            QMessageBox.information(
+                self, "User / Station is busy",
+                "The workspace became busy. Finish the operation and try again.",
+            )
+            return
+        self.operator_session = dialog.identity
+        self.settings.setValue(
+            LAST_STATION_SETTING, dialog.identity.station_number
+        )
+        self._refresh_operator_session_display()
+
+    def _choose_session_mismatch_mode(self) -> str | None:
+        """Offer a new run without rewriting an existing run's attribution."""
+        identity = self.operator_session
+        if identity is None or self.run_data is None:
+            return "continue"
+        saved_tester = str(self.run_data.metadata.get("Tested by", "")).strip()
+        try:
+            saved_station = int(self.run_data.metadata.get("Station number") or 0) or None
+        except (TypeError, ValueError):
+            saved_station = None
+        if (
+            saved_tester.upper() == identity.initials
+            and saved_station == identity.station_number
+        ):
+            return "continue"
+        choice = QMessageBox(self)
+        choice.setWindowTitle("Different user or station")
+        choice.setText("This run was started by a different user or station.")
+        choice.setInformativeText(
+            "Original run: %s, station %s\nCurrent session: %s, station %s\n\n"
+            "A new run records the current user and station. Continuing keeps "
+            "the original run tester/station; new measurements are attributed "
+            "to the current user."
+            % (
+                saved_tester or "Not recorded",
+                saved_station or "Not recorded",
+                identity.initials,
+                identity.station_number,
+            )
+        )
+        new_button = choice.addButton("Start New Run", QMessageBox.AcceptRole)
+        continue_button = choice.addButton(
+            "Continue Original Run", QMessageBox.ActionRole
+        )
+        choice.addButton(QMessageBox.Cancel)
+        choice.setDefaultButton(new_button)
+        choice.exec_()
+        if choice.clickedButton() == new_button:
+            return "new"
+        if choice.clickedButton() == continue_button:
+            return "continue"
+        return None
 
     def _run_purpose_selection_changed(self, *_args):
         if not hasattr(self, "hardware_run_purpose"):
@@ -1807,6 +1937,13 @@ class MainWindow(QMainWindow):
         self.lookup_unit_folder_action = QAction("Lookup Unit Folder...", self)
         self.lookup_unit_folder_action.triggered.connect(self.show_unit_folder_lookup)
         tools_menu.addAction(self.lookup_unit_folder_action)
+        self.unit_notes_action = QAction("Unit Notes...", self)
+        self.unit_notes_action.setToolTip(
+            "View or add notes for a database unit by main-board serial."
+        )
+        self.unit_notes_action.setEnabled(self.database_workflow is not None)
+        self.unit_notes_action.triggered.connect(self.show_unit_notes_lookup)
+        tools_menu.addAction(self.unit_notes_action)
         self.database_reports_action = QAction("Database Reports...", self)
         self.database_reports_action.setEnabled(self.database_workflow is not None)
         self.database_reports_action.triggered.connect(self.show_database_reports)
@@ -1851,6 +1988,11 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.write_coc_action)
         file_menu.addAction("Exit", self.close)
 
+        user_menu = self.menuBar().addMenu("User")
+        self.change_operator_action = QAction("Change User/Station...", self)
+        self.change_operator_action.triggered.connect(self.change_operator_session)
+        user_menu.addAction(self.change_operator_action)
+
         help_menu = self.menuBar().addMenu("Help")
         instructions_action = QAction("IL Instructions", self)
         instructions_action.triggered.connect(self.show_il_instructions)
@@ -1891,6 +2033,12 @@ class MainWindow(QMainWindow):
         header.addWidget(self.logo_label)
         header.addLayout(titles)
         header.addStretch()
+        self.operator_session_label = QLabel()
+        self.operator_session_label.setToolTip(
+            "Current session user and station. Loaded runs retain their original "
+            "tester and station. Change these under User > Change User/Station."
+        )
+        header.addWidget(self.operator_session_label)
         wavelength_mode_widget = QWidget()
         wavelength_mode_widget.setObjectName("wavelength_mode_header")
         wavelength_mode_layout = QVBoxLayout(wavelength_mode_widget)
@@ -2108,7 +2256,8 @@ class MainWindow(QMainWindow):
         self.hardware_tested_by.setPlaceholderText("Initials")
         self.hardware_tested_by.setMaximumWidth(90)
         self.hardware_tested_by.setToolTip(
-            "Enter the operator's initials. They are saved with the run and COC."
+            "Session initials for a new run; original tester for a loaded run. "
+            "Use User > Change User/Station to change the active user."
         )
         hardware_setup_layout.addWidget(self.hardware_tested_by, 6, 1)
         hardware_setup_layout.addWidget(QLabel("Station:"), 6, 2)
@@ -2116,7 +2265,8 @@ class MainWindow(QMainWindow):
         self.hardware_station_number.setRange(0, 9999)
         self.hardware_station_number.setSpecialValueText("Not recorded")
         self.hardware_station_number.setToolTip(
-            "Optional positive station number. New database runs require it."
+            "Session station for a new run; original station for a loaded run. "
+            "Use User > Change User/Station to change the active station."
         )
         self.hardware_station_number.valueChanged.connect(
             self._station_number_selection_changed
@@ -2548,6 +2698,13 @@ class MainWindow(QMainWindow):
         metadata_layout.addRow(self.retry_timing_button)
         self.view_history_button.setEnabled(False)
         metadata_layout.addRow(self.view_history_button)
+        self.unit_notes_button = QPushButton("Unit Notes...")
+        self.unit_notes_button.setToolTip(
+            "View or add notes saved for this run's unit."
+        )
+        self.unit_notes_button.clicked.connect(self.show_loaded_unit_notes)
+        self.unit_notes_button.setEnabled(False)
+        metadata_layout.addRow(self.unit_notes_button)
         self.void_run_button = QPushButton("Void Run from Analysis...")
         self.void_run_button.setToolTip(
             "Administrator-only permanent exclusion of a retained database run."
@@ -2900,7 +3057,7 @@ class MainWindow(QMainWindow):
             "meter_resource_address": identity[2] if len(identity) > 2 else "",
             "laser_model": identity[3] if len(identity) > 3 else "",
             "laser_serial": identity[4] if len(identity) > 4 else "",
-            "operator_initials": self.hardware_tested_by.text().strip()
+            "operator_initials": self._operator_initials()
             if hasattr(self, "hardware_tested_by") else "",
         }
 
@@ -3473,6 +3630,7 @@ class MainWindow(QMainWindow):
         self.hardware_tested_by.clear()
         self._station_session_default = None
         self._set_station_number(None, editable=True)
+        self._refresh_operator_session_display()
         self.hardware_run_number.setValue(1)
         self._set_run_purpose("production", editable=True)
         self.update_channel_mode_controls(self.hardware_channel_mode.currentIndex())
@@ -3772,6 +3930,98 @@ class MainWindow(QMainWindow):
             status="started",
         )
         self.hardware_connection_manager.query_switch_ip(operation_id)
+
+    def _refresh_unit_notes_control(self):
+        if hasattr(self, "unit_notes_button"):
+            self.unit_notes_button.setEnabled(
+                self.database_workflow is not None
+                and self.database_run_context is not None
+            )
+
+    def _unit_notes_database_ready(self) -> bool:
+        """Run the bounded readiness check used before SQL dialogs open."""
+        if self.database_workflow is None:
+            QMessageBox.information(
+                self,
+                "Unit Notes",
+                "Unit notes require the database, which is not configured "
+                "for this application session.",
+            )
+            return False
+        try:
+            readiness = self.database_workflow.check_ready()
+        except Exception as error:
+            QMessageBox.warning(self, "Unit Notes", str(error))
+            return False
+        self._database_preflight_observed(readiness)
+        if not getattr(readiness, "ready", False):
+            QMessageBox.warning(
+                self,
+                "Unit Notes",
+                getattr(readiness, "operator_message", "The database is unavailable."),
+            )
+            return False
+        return True
+
+    def show_loaded_unit_notes(self):
+        """Open notes for the unit of the loaded database run."""
+        context = self.database_run_context
+        if context is None or not self._unit_notes_database_ready():
+            return
+        try:
+            unit = self.database_workflow.unit_notes.load(context.unit.unit_id)
+        except Exception as error:
+            QMessageBox.warning(self, "Unit Notes", str(error))
+            return
+        self._open_unit_notes_dialog(unit)
+
+    def show_unit_notes_lookup(self):
+        """Find an existing database unit by serial; never create one."""
+        if not self._unit_notes_database_ready():
+            return
+        context = self.database_run_context
+        default_serial = (
+            context.unit.main_board_serial
+            if context is not None
+            else self._current_hardware_identity().get("Main board serial", "")
+        )
+        serial, accepted = QInputDialog.getText(
+            self, "Unit Notes", "Main board serial:", text=default_serial
+        )
+        serial = str(serial or "").strip()
+        if not accepted or not serial:
+            return
+        try:
+            unit = self.database_workflow.unit_notes.find_unit(serial)
+        except Exception as error:
+            QMessageBox.warning(self, "Unit Notes", str(error))
+            return
+        if unit is None:
+            QMessageBox.information(
+                self,
+                "Unit Notes",
+                "No database unit has main-board serial %s.\n\n"
+                "A unit is created when its first database run starts." % serial,
+            )
+            return
+        self._open_unit_notes_dialog(unit)
+
+    def _open_unit_notes_dialog(self, unit):
+        dialog = UnitNotesDialog(
+            self.database_workflow.unit_notes,
+            unit,
+            author=self._operator_initials(),
+            admin_active=self.admin_session.is_active,
+            parent=self,
+        )
+        dialog.exec_()
+        self._record_support(
+            SupportEventCategory.WORKFLOW,
+            "unit_notes.dialog_closed",
+            unit_serial=unit.main_board_serial,
+            # Note text is never logged; only whether a save occurred.
+            status="changed" if dialog.loaded_notes != unit.notes else "unchanged",
+        )
 
     def show_database_reports(self):
         """Open read-only SQL reporting after a bounded readiness check."""
@@ -5745,7 +5995,7 @@ class MainWindow(QMainWindow):
         if context is None or not self.void_run_button.isEnabled():
             return
         operator = (
-            self.hardware_tested_by.text().strip()
+            self._operator_initials()
             or context.run.tested_by
             or "Administrator"
         )
@@ -5964,6 +6214,15 @@ class MainWindow(QMainWindow):
         return True
 
     def start_hardware(self, channels=None, retest=False):
+        try:
+            return self._start_hardware(channels=channels, retest=retest)
+        finally:
+            # A declined/blocked new-run start must not leave session values
+            # displayed as if they belonged to the historical loaded run.
+            if self.operator_session is not None:
+                self._restore_operator_setup()
+
+    def _start_hardware(self, channels=None, retest=False):
         if self._pending_timing_finish is not None:
             QMessageBox.warning(self, "Timing save pending", "Use Retry Timing Save before starting another test session.")
             return
@@ -5975,6 +6234,23 @@ class MainWindow(QMainWindow):
             run_mode = self.choose_hardware_run_mode()
             if run_mode is None:
                 return
+        if self.run_data is not None and (retest or run_mode == "continue"):
+            session_mode = self._choose_session_mismatch_mode()
+            if session_mode is None:
+                return
+            if session_mode == "new":
+                if retest and channels:
+                    # A retest converted to a new run must keep its explicit
+                    # channel selection rather than becoming a full pass.
+                    self.hardware_channel_mode.setCurrentText(
+                        ChannelMode.SPECIFIC_CHANNELS.value
+                    )
+                    self.hardware_channel_ranges.setText(
+                        ", ".join(str(channel) for channel in channels)
+                    )
+                    selected_extra_only = False
+                run_mode = "new"
+                retest = False
         if (
             selected_extra_only
             and run_mode == "continue"
@@ -6363,14 +6639,14 @@ class MainWindow(QMainWindow):
                         last_reported_scpi_channel_count=int(physical_count),
                         firmware_version=switch_info.firmware_version or None,
                     ),
-                    "installed_by": self.hardware_tested_by.text().strip(),
+                    "installed_by": self._operator_initials(),
                     "initial_channel_map": {
                         channel: channel
                         for channel in range(
                             1, part_details.front_panel_channel_count + 1
                         )
                     },
-                    "tested_by": self.hardware_tested_by.text().strip(),
+                    "tested_by": self._operator_initials(),
                     "station_number": self._station_number_value(),
                     "wavelength_mode": (
                         self.measurement_configuration.wavelength_profile.code
@@ -6627,7 +6903,7 @@ class MainWindow(QMainWindow):
             run_number=selected_run_number,
             unit_serial=selected_identity.get("Main board serial"),
             switch_serial=selected_identity.get("Switch serial"),
-            operator_initials=self.hardware_tested_by.text().strip(),
+            operator_initials=self._operator_initials(),
             station_number=self._station_number_value(),
             run_purpose=purpose,
             retest=retest,
@@ -8218,7 +8494,10 @@ class MainWindow(QMainWindow):
                             if self.active_run_reference_snapshot
                             else {}
                         ),
-                        written_by=self.run_data.metadata.get("Tested by", ""),
+                        written_by=(
+                            self._operator_initials()
+                            or self.run_data.metadata.get("Tested by", "")
+                        ),
                         measurement_uuid=token.measurement_uuid,
                     )
                 )
@@ -8344,7 +8623,10 @@ class MainWindow(QMainWindow):
         attempt = new_measurement_attempt(
             record,
             prior=prior,
-            operator_initials=self.run_data.metadata.get("Tested by", ""),
+            operator_initials=(
+                self._operator_initials()
+                or self.run_data.metadata.get("Tested by", "")
+            ),
             write_context=write_context,
             run_id=(
                 self.run_recorder.run_id
@@ -8715,9 +8997,7 @@ class MainWindow(QMainWindow):
             "run_number": metadata.get("Run number", ""),
             "unit_serial": metadata.get("Main board serial", ""),
             "switch_serial": metadata.get("Switch serial", ""),
-            "operator_initials": metadata.get(
-                "Tested by", self.hardware_tested_by.text().strip()
-            ),
+            "operator_initials": self._operator_initials(),
         }
 
     def _schedule_post_run_replacement_offer(self):
@@ -9804,7 +10084,7 @@ class MainWindow(QMainWindow):
             recommendations,
             self.designated_spares,
             history=self.replacement_history,
-            operator=self.hardware_tested_by.text().strip(),
+            operator=self._operator_initials(),
             context={
                 "source_run_number": (
                     self.run_data.metadata.get("Run number")
@@ -9964,7 +10244,7 @@ class MainWindow(QMainWindow):
             recommendations=recommendations,
             recommended_spares=recommended_spares,
             measured_physical_ports=measured_ports,
-            default_operator=self.hardware_tested_by.text().strip(),
+            default_operator=self._operator_initials(),
             unit_label=context.unit.main_board_serial,
             switch_label="%s %s"
             % (context.switch.switch_model, context.switch.switch_serial),
@@ -10574,7 +10854,7 @@ class MainWindow(QMainWindow):
                             run_id=run.run_id,
                             result=result,
                             analyzed_by=(
-                                str(run.tested_by or self.hardware_tested_by.text()).strip()
+                                self._operator_initials() or str(run.tested_by).strip()
                                 or "Unknown"
                             ),
                             application_version=APP_VERSION,
@@ -10834,6 +11114,7 @@ class MainWindow(QMainWindow):
             self.run_data and self.run_data.measurement_attempts
         )
         self.view_history_button.setEnabled(history_available)
+        self._refresh_unit_notes_control()
         persisted_readings = bool(
             current_readings
             and self.run_data is not None
@@ -12068,6 +12349,15 @@ def main():
         finally:
             support_logger.shutdown()
             set_support_logging_service(None)
+    settings = QSettings("Light Workbench", "LightWorkbench")
+    sign_in = OperatorSessionDialog(
+        startup=True, station_number=settings.value(LAST_STATION_SETTING, 0)
+    )
+    if sign_in.exec_() != QDialog.Accepted or sign_in.identity is None:
+        support_logger.shutdown()
+        set_support_logging_service(None)
+        return 0
+    settings.setValue(LAST_STATION_SETTING, sign_in.identity.station_number)
     from infrastructure.database.runtime import build_database_primary_workflow
 
     try:
@@ -12088,6 +12378,7 @@ def main():
         database_workflow=database_workflow,
         database_settings=database_workflow.database_settings,
         database_health_probe=database_workflow.check_health,
+        operator_session=sign_in.identity,
     )
     window.showMaximized()
     try:

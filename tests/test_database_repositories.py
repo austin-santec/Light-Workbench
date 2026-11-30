@@ -18,6 +18,7 @@ from domain.database_records import (
     SwitchSpec,
     UnitSpec,
 )
+from domain.unit_notes import UnitNotesConflictError
 from infrastructure.database.connection import DatabaseConnectionFactory
 from infrastructure.database.memory_repositories import InMemoryRepositories
 from infrastructure.database.sql_repositories import SqlRepositories
@@ -56,6 +57,21 @@ class RepositoryContractMixin:
         )
         self.assertEqual(repository.get_switch(switch.switch_id), switch)
         self.assertEqual(repository.get_by_serial(switch.switch_serial), switch)
+        # Operator notes survive the identity refresh performed at run start.
+        repository.update_unit_notes(unit.unit_id, None, "Unit note")
+        repository.update_switch_notes(switch.switch_id, None, "Switch note")
+        self.assertEqual(
+            repository.get_or_create(
+                UnitSpec(unit.main_board_serial, front_panel_channel_count=48)
+            ).notes,
+            "Unit note",
+        )
+        switch = repository.get_or_create(
+            SwitchSpec(switch.switch_serial, "OSX-150", 51, "03.01.23")
+        )
+        self.assertEqual(switch.notes, "Switch note")
+        with self.assertRaises(UnitNotesConflictError):
+            repository.update_unit_notes(unit.unit_id, None, "Lost update")
         assignment = repository.install(
             AssignmentSpec(unit.unit_id, switch.switch_id, NOW, "AT", {1: 1, 2: 2})
         )

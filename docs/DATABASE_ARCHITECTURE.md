@@ -241,6 +241,12 @@ Rules:
 - Part number and channel count remain nullable so an explicitly authorized
   administrative exception can still be represented; normal production
   preflight is responsible for requiring them.
+- `notes` holds operator-maintained unit notes. Run-start identity refresh
+  (`get_or_create`) writes `notes` only when it inserts a new unit; refreshing
+  an existing unit never changes them. Notes change only through
+  `update_unit_notes`, which locks the row (`UPDLOCK, HOLDLOCK`) and rejects
+  the save if the stored text differs from the text the operator loaded.
+  Blank notes are stored as `NULL`. No schema change was required.
 
 ### `SWITCHES`
 
@@ -261,6 +267,9 @@ Rules:
 
 - `switch_serial` is unique.
 - `last_reported_scpi_channel_count` is greater than zero.
+- `notes` follows the same preservation rule as `UNITS.notes`: identity
+  refresh never overwrites existing notes, and `update_switch_notes` performs
+  the same optimistic, row-locked save. No switch-notes UI exists yet.
 - `UNITS.front_panel_channel_count`, derived from the part number, is the
   customer-channel boundary. No assumed total physical capacity is stored.
 - The logical channel map does not belong here because it applies to a
@@ -391,13 +400,20 @@ One record per Light Workbench test run.
 changes. Retrying a create operation with the same UUID must resolve the
 existing run rather than create a duplicate.
 
-For new database-backed runs, the operator enters a positive station number in
-the Hardware Test Setup area. The station is stored on `IL_RUNS`, not in a
+For new database-backed runs, the mandatory startup User / Station dialog
+supplies tester initials and a positive station number. User > Change
+User/Station... changes this session identity while idle. Hardware Test Setup
+shows read-only session values for a new run and saved values for loaded runs.
+The station is stored on `IL_RUNS`, not in a
 station registry. It is immutable after the run starts, is preserved through
 retests and continuation, and is shown as `Not recorded` for older runs that
 predate migration 0003. Loading an older run does not replace the session's
 station default. Admin Mode cannot bypass the station requirement for a new
-database run.
+database run. A continuation/retest under a different session identity prompts
+for a new run or explicit continuation preserving original run identity.
+New `IL_MEASUREMENTS.written_by` values and replacement-analysis authors use
+the current session operator; notes/replacement forms default to that user.
+No authentication, schema, or run-level station-history fields were added.
 
 Operator-facing `run_number` is allocated per unit by the run repository. The
 SQL implementation locks the unit row while it calculates the next number

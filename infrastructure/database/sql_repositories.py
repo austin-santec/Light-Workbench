@@ -37,6 +37,12 @@ from domain.database_records import (
     UnitSpec,
     require_utc,
 )
+from domain.unit_notes import (
+    UnitNotesConflictError,
+    UnitNotesNotFoundError,
+    normalise_notes,
+    notes_match,
+)
 from infrastructure.database.connection import DatabaseConnectionFactory
 from infrastructure.database.run_sessions import SqlRunSessions
 
@@ -126,17 +132,19 @@ class SqlRepositories(SqlRunSessions):
                 ).fetchone()[0]
             else:
                 unit_id = row[0]
+                # Identity refresh never writes notes: run start builds specs
+                # without notes, and operator notes are saved only through
+                # update_unit_notes().
                 cursor.execute(
                     """
                     UPDATE dbo.UNITS SET
                         part_number = ?, front_panel_channel_count = ?,
-                        unit_model = ?, notes = ?, updated_at_utc = SYSUTCDATETIME()
+                        unit_model = ?, updated_at_utc = SYSUTCDATETIME()
                     WHERE unit_id = ?
                     """,
                     spec.part_number,
                     spec.front_panel_channel_count,
                     spec.unit_model,
-                    spec.notes,
                     unit_id,
                 )
             return self._unit_by_id(cursor, unit_id)
@@ -163,21 +171,67 @@ class SqlRepositories(SqlRunSessions):
                 ).fetchone()[0]
             else:
                 switch_id = row[0]
+                # Identity refresh never writes notes; see update_switch_notes().
                 cursor.execute(
                     """
                     UPDATE dbo.SWITCHES SET
                         switch_model = ?, firmware_version = ?,
-                        last_reported_scpi_channel_count = ?, notes = ?,
+                        last_reported_scpi_channel_count = ?,
                         updated_at_utc = SYSUTCDATETIME()
                     WHERE switch_id = ?
                     """,
                     spec.switch_model,
                     spec.firmware_version,
                     spec.last_reported_scpi_channel_count,
-                    spec.notes,
                     switch_id,
                 )
             return self._switch_by_id(cursor, switch_id)
+
+    def update_unit_notes(
+        self, unit_id: int, expected_notes: str | None, new_notes: str | None
+    ) -> UnitRecord:
+        """Replace unit notes only if they still equal ``expected_notes``."""
+        with self._factory.transaction() as cursor:
+            row = cursor.execute(
+                "SELECT notes FROM dbo.UNITS WITH (UPDLOCK, HOLDLOCK) WHERE unit_id = ?",
+                int(unit_id),
+            ).fetchone()
+            if row is None:
+                raise UnitNotesNotFoundError("Unit %s was not found." % unit_id)
+            if not notes_match(row[0], expected_notes):
+                raise UnitNotesConflictError(row[0])
+            cursor.execute(
+                """
+                UPDATE dbo.UNITS SET notes = ?, updated_at_utc = SYSUTCDATETIME()
+                WHERE unit_id = ?
+                """,
+                normalise_notes(new_notes),
+                int(unit_id),
+            )
+            return self._unit_by_id(cursor, int(unit_id))
+
+    def update_switch_notes(
+        self, switch_id: int, expected_notes: str | None, new_notes: str | None
+    ) -> SwitchRecord:
+        """Replace switch notes only if they still equal ``expected_notes``."""
+        with self._factory.transaction() as cursor:
+            row = cursor.execute(
+                "SELECT notes FROM dbo.SWITCHES WITH (UPDLOCK, HOLDLOCK) WHERE switch_id = ?",
+                int(switch_id),
+            ).fetchone()
+            if row is None:
+                raise UnitNotesNotFoundError("Switch %s was not found." % switch_id)
+            if not notes_match(row[0], expected_notes):
+                raise UnitNotesConflictError(row[0])
+            cursor.execute(
+                """
+                UPDATE dbo.SWITCHES SET notes = ?, updated_at_utc = SYSUTCDATETIME()
+                WHERE switch_id = ?
+                """,
+                normalise_notes(new_notes),
+                int(switch_id),
+            )
+            return self._switch_by_id(cursor, int(switch_id))
 
     def get_unit(self, unit_id: int) -> UnitRecord | None:
         with self._factory.transaction() as cursor:

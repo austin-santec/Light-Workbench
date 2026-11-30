@@ -4,6 +4,18 @@
 
 ### Unit tests
 
+Desktop operator-session checks use fake startup dialogs, temporary QSettings,
+and memory repositories; they must not require SQL Server or hardware. Cover
+mandatory confirmation on each normal launch, blank initials/remembered station,
+exit before database/window initialization, normalization and validation, User
+menu placement, apply/cancel and busy guards, loaded versus session identity,
+Clear Workspace retention, continuation/retest mismatch choices, and current
+authors on new accepted attempts. Before release, manually check startup and
+User > Change User/Station... in the packaged app, both themes/display scaling,
+new runs, loaded history, cross-user continuation, and reference/device retention
+after clearing. Automated memory/fake tests do not qualify deployed SQL or
+hardware acquisition behavior.
+
 Use for calculations, validation, parsing, persistence transformations, and
 domain models. These tests should be fast and hardware-free.
 

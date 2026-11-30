@@ -4,11 +4,12 @@ from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtWidgets import QApplication, QDialog
 
 from application.database_primary_workflow import DatabasePrimaryRunWorkflow
 from domain.database_records import SwitchSpec, UnitSpec
 from domain.models import PendingMeasurementToken, ProvisionalMeasurement
+from domain.operator_session import OperatorSession
 from infrastructure.database.memory_repositories import InMemoryRepositories
 from ilm_app import MainWindow
 from uuid import uuid4
@@ -137,6 +138,64 @@ class DatabasePrimaryUiTests(unittest.TestCase):
         window.run_repository.new_recorder.assert_not_called()
         window.close()
 
+    def test_session_authors_new_measurement_without_rewriting_run_identity(self):
+        window = MainWindow(
+            database_workflow=self.workflow,
+            operator_session=OperatorSession("JB", 99),
+        )
+        self.addCleanup(window.close)
+        window._apply_database_run_context(self.context)
+        window.active_run_reference_snapshot = {"snapshot_id": "ref-1"}
+        window.hardware_pending_reading = (1, 1, 0.65, 0.50)
+
+        self.assertTrue(window.commit_hardware_reading())
+
+        saved = self.repositories.current_for_run(self.context.run.run_id)
+        self.assertEqual(saved[0].written_by, "JB")
+        self.assertEqual(window.database_run_context.run.tested_by, "AT")
+        self.assertEqual(
+            window.database_run_context.run.station_number,
+            self.context.run.station_number,
+        )
+        self.assertEqual(window.hardware_tested_by.text(), "AT")
+        self.assertEqual(window.operator_session, OperatorSession("JB", 99))
+        self.assertEqual(window._replacement_support_identity()["operator_initials"], "JB")
+
+    def test_notes_and_replacement_dialog_defaults_use_session_not_run_tester(self):
+        window = MainWindow(
+            database_workflow=self.workflow,
+            operator_session=OperatorSession("JB", 99),
+        )
+        self.addCleanup(window.close)
+        window._apply_database_run_context(self.context)
+        with patch("ilm_app.UnitNotesDialog") as notes:
+            window.show_loaded_unit_notes()
+        self.assertEqual(notes.call_args.kwargs["author"], "JB")
+        with patch("ilm_app.DatabaseReplacementDialog") as replacements:
+            replacements.return_value.exec_.return_value = 0
+            window._show_database_replacements([])
+        model = replacements.call_args.args[0]
+        self.assertEqual(model.default_operator, "JB")
+        self.assertEqual(window.hardware_tested_by.text(), "AT")
+
+    def test_saved_analysis_author_is_current_session_user(self):
+        self.context = self._write(self.context, 1)
+        window = MainWindow(
+            database_workflow=self.workflow,
+            operator_session=OperatorSession("JB", 99),
+        )
+        self.addCleanup(window.close)
+        window._apply_database_run_context(self.context)
+        with patch("ilm_app.QDialog.exec_", return_value=QDialog.Accepted), patch.object(
+            window, "show_iterative_analysis_result"
+        ) as result_dialog:
+            window.show_replacement_analysis()
+        result_dialog.assert_called_once()
+        history = self.workflow.replacement_analyses.history_for_run(self.context.run.run_id)
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0].record.analyzed_by, "JB")
+        self.assertEqual(window.database_run_context.run.tested_by, "AT")
+
     def test_successful_database_write_acknowledges_the_same_pending_sample(self):
         window = self._window()
         worker = MagicMock()
@@ -264,6 +323,69 @@ class DatabasePrimaryUiTests(unittest.TestCase):
             self.context.run.run_id,
             load_source="comparison",
         )
+        window.close()
+
+    def test_new_run_preserves_existing_unit_and_switch_notes(self):
+        unit_id = self.context.unit.unit_id
+        switch_id = self.context.switch.switch_id
+        self.repositories.update_unit_notes(unit_id, None, "Unit history")
+        self.repositories.update_switch_notes(switch_id, None, "Switch history")
+
+        self._start_second_run()
+
+        self.assertEqual(self.repositories.get_unit(unit_id).notes, "Unit history")
+        self.assertEqual(
+            self.repositories.get_switch(switch_id).notes, "Switch history"
+        )
+
+    def test_unit_notes_button_follows_loaded_run_and_opens_fresh_unit(self):
+        window = MainWindow(database_workflow=self.workflow)
+        self.assertFalse(window.unit_notes_button.isEnabled())
+        window._apply_database_run_context(self.context)
+        window.refresh_coc_controls()
+        self.assertTrue(window.unit_notes_button.isEnabled())
+        window.hardware_tested_by.setText("JB")
+        self.repositories.update_unit_notes(
+            self.context.unit.unit_id, None, "Saved after load"
+        )
+
+        with patch("ilm_app.UnitNotesDialog") as dialog_type:
+            window.unit_notes_button.click()
+
+        args, kwargs = dialog_type.call_args
+        self.assertIs(args[0], self.workflow.unit_notes)
+        self.assertEqual(args[1].notes, "Saved after load")
+        self.assertEqual(kwargs["author"], "JB")
+        self.assertFalse(kwargs["admin_active"])
+        dialog_type.return_value.exec_.assert_called_once_with()
+        window.close()
+
+    def test_unit_notes_lookup_reports_unknown_serial_without_creating_unit(self):
+        window = MainWindow(database_workflow=self.workflow)
+        unit_count = len(self.repositories.units)
+        with patch(
+            "ilm_app.QInputDialog.getText", return_value=("NOT-A-UNIT", True)
+        ), patch("ilm_app.QMessageBox.information") as information, patch(
+            "ilm_app.UnitNotesDialog"
+        ) as dialog_type:
+            window.unit_notes_action.trigger()
+        information.assert_called_once()
+        dialog_type.assert_not_called()
+        self.assertEqual(len(self.repositories.units), unit_count)
+
+        with patch(
+            "ilm_app.QInputDialog.getText", return_value=("MB-DB-1", True)
+        ), patch("ilm_app.UnitNotesDialog") as dialog_type:
+            window.unit_notes_action.trigger()
+        self.assertEqual(
+            dialog_type.call_args[0][1].unit_id, self.context.unit.unit_id
+        )
+        window.close()
+
+    def test_unit_notes_action_disabled_without_database(self):
+        window = MainWindow()
+        self.assertFalse(window.unit_notes_action.isEnabled())
+        self.assertFalse(window.unit_notes_button.isEnabled())
         window.close()
 
     def test_database_reports_action_opens_read_only_reporting_dialog(self):
