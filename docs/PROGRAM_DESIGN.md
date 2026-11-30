@@ -16,6 +16,18 @@ hardcoded around the current ILM hardware.
 
 ## Current runtime boundaries
 
+OSX-150 band control uses `application/switch_band.py` for transient asynchronous
+state, `domain/switch_band.py` for band values/evidence, and
+`ui/switch_band.py` plus `ui/switch_band_workflow.py` for main-window presentation.
+The existing hardware manager owns serialized register operations; vendor
+commands remain in `hardware/santec_band.py` and the optical-switch adapter.
+Automatic detection, explicit manual fallback, both board contracts and restart
+rules are specified in HARDWARE_ARCHITECTURE. The setup band describes the
+loaded run, while the separate panel describes connected hardware. Loading a
+run never writes hardware. Run band is immutable across stop/continue/retest;
+changing band requires a separate run or restoring the original device band.
+Band metadata uses the existing hardware snapshot; no new table is needed.
+
 The desktop composition and main window remain centered in `ilm_app.py`, with
 supporting application, domain, hardware, infrastructure, and UI packages.
 Root-level modules retained for older imports are compatibility surfaces, not

@@ -21,6 +21,30 @@ domain models. These tests should be fast and hardware-free.
 
 ### Adapter contract tests
 
+OSX-150 band tests in `tests/test_switch_band.py` use fake sockets, manager
+leases, workers and Qt dialogs. Cover both register contracts, exact allowlisted
+commands, echoed/partial replies, unknown/binary/invalid reads, explicit
+unsupported-register fallback versus timeout, .99.10/no-IP/manual/cancel paths,
+unchanged USB availability on CLI failure, current/default readback invariants,
+restart warnings and Change Current Band Too, immutable loaded band, fresh
+continuation checks, late results, pending-write retry checks and opposite-band
+analysis exclusion. Captured-response regressions cover the text plus four-byte
+status footer, fragmented success frames, exact Invalid register address errors,
+nonzero/unknown status, truncated frames and footer-only payload rejection.
+These automated tests use no physical hardware or live SQL. Read-only physical
+detection on one default-only board was separately recorded on 2026-11-30;
+it does not qualify writes, reboot behavior or the other board version.
+
+Before deployment, capture actual raw register responses and verify command
+framing on each board version. Exercise assigned/unassigned/unavailable IP,
+manual selection, actual O/C changes, default-only restart/boot confirmation,
+dual-board default and current independently, reboot reverting to default,
+stop/reconnect/continue mismatch resolution, and temporary-read discard with a
+database retry. Confirm source/reference behavior and optical settling with
+qualified equipment; do not infer it from register readback or invent a delay.
+Review the panel and dialogs in both themes at workstation scaling. The normal
+SCPI routing and extra-port CLI paths must retain their existing qualification.
+
 Use the same behavioral checks for simulated and vendor adapters where
 possible: connect, read, channel selection, invalid responses, and cleanup.
 

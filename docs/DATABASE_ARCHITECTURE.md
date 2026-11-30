@@ -381,7 +381,7 @@ One record per Light Workbench test run.
 | `tested_by` | `NVARCHAR(100)` | Operator |
 | `station_number` | `INT NULL` | Simple positive station identifier; legacy runs may be null |
 | `wavelength_mode` | `VARCHAR(2)` | `SM` or `MM` |
-| `operating_band` | `VARCHAR(20)` | O band or C band |
+| `operating_band` | `VARCHAR(20)` | O band or C band; fixed for the entire run |
 | `application_version` | `NVARCHAR(30)` | Light Workbench version |
 | `completion_status` | `VARCHAR(20)` | Run lifecycle status |
 | `run_purpose` | `VARCHAR(30)` | Purpose of the run |
@@ -399,6 +399,21 @@ One record per Light Workbench test run.
 `client_run_uuid` is generated before the first insertion attempt and never
 changes. Retrying a create operation with the same UUID must resolve the
 existing run rather than create a duplicate.
+
+New OSX-150 runs also capture `measurement_hardware_json.switch.band` provenance:
+capability, observed current/default values and network address when available,
+run band, UTC check timestamp, confirming operator and `source` (`cli_readback`,
+`operator_confirmed_boot`, or `manual_selection`). Default-only current values
+remain null. Manual-only snapshots may contain only source, run band, operator
+and timestamp. Original snapshots are not rewritten on continuation, and no
+historical band evidence is fabricated. Later checks/writes/failures are local
+support events. This extension requires no schema migration or new tables.
+
+Assignment replacement projections, verification and freshness fingerprints
+include operating band and exclude opposite-band runs/extra candidates. Physical
+mapping and replacement history remain assignment-scoped. Existing analyses
+may become stale under the new fingerprint; recalculate rather than rewrite
+their historical snapshots. COC compatibility continues to require matching bands.
 
 For new database-backed runs, the mandatory startup User / Station dialog
 supplies tester initials and a positive station number. User > Change

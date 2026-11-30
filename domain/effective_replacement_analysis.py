@@ -176,6 +176,8 @@ def _compatible_run(context: RunRecord, candidate: RunRecord) -> str | None:
         return "superseded"
     if candidate.wavelength_mode != context.wavelength_mode:
         return "different wavelength mode"
+    if candidate.operating_band != context.operating_band:
+        return "different operating band"
     if candidate.front_panel_channel_count != context.front_panel_channel_count:
         return "different front-panel channel count"
     if _criteria_signature(candidate) != _criteria_signature(context):
@@ -465,6 +467,7 @@ def build_effective_replacement_projection(
         {
             "run_id": run.run_id,
             "analysis_status": run.analysis_status,
+            "operating_band": run.operating_band,
             "superseded_by_run_id": run.superseded_by_run_id,
         }
         for run in included
@@ -483,6 +486,7 @@ def build_effective_replacement_projection(
         "spare_events": sorted(int(value) for value in spare_event_ids),
         "criteria": dict(context_run.limit_snapshot),
         "wavelength_mode": context_run.wavelength_mode,
+        "operating_band": context_run.operating_band,
     }
     encoded = json.dumps(source_material, sort_keys=True, separators=(",", ":"), default=str)
     source_snapshot = {
@@ -490,6 +494,7 @@ def build_effective_replacement_projection(
         "context_run_id": context_run.run_id,
         "context_run_number": context_run.run_number,
         "switch_serial": source_material["switch_serial"],
+        "operating_band": context_run.operating_band,
         "included_run_ids": [run.run_id for run in included],
         "included_run_numbers": [run.run_number for run in included],
         "included_run_states": included_run_states,

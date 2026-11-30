@@ -193,6 +193,105 @@ observations. [TESTING_AND_RELEASE](docs/TESTING_AND_RELEASE.md) owns procedures
 
 ## Recent Implementation Records
 
+### 2026-11-30 — Captured CLI band-reply parsing fix (uncommitted against `92ce107`)
+
+- **Reported/confirmed:** the connected OSX-150 at `192.168.1.148:2323` returned
+  `Error: Invalid register address\r\n` followed by `03 FB FF 04` for
+  `readreg mems.dband`, and `0\r\n` followed by `03 00 00 04` for
+  `readreg mems.band`. The original parser incorrectly decoded the status footer
+  as ASCII and did not recognize the exact unsupported-register message. The
+  screenshot and local support log agree with a direct read-only capture. The
+  first empty PuTTY reply was not reproduced; no speculative retry/write was added.
+- **Fix:** `hardware/santec_band.py` separates the observed four-byte status
+  footer before strict text decoding, completes bounded reads when the footer
+  arrives, handles fragmented packets, and recognizes the exact Invalid register
+  address reply as unsupported. A footer alone, unknown binary body, truncated
+  frame, nonzero read/write status, generic invalid command or invalid value is
+  never accepted as a band. No blanket byte filtering, Telnet negotiation or
+  alternate command prefix was introduced. Existing band-change/run guards remain.
+- **Physical evidence:** at the user's invitation, one TCP connection queried
+  dband once and band twice, then the corrected source client performed three
+  fresh detections (each dband + band). All returned the default-only capability
+  with boot default 0 / O band and current band unknown. All commands were
+  readreg; no band/default/routing changes or reboot were performed. The initial
+  sandbox socket attempt failed with WinError 10013; the permitted read-only
+  retry outside the sandbox succeeded. This qualifies this board's read format
+  and detection only, not its current band or write/boot behavior.
+- **Automated evidence:** three captured-response regressions reproduced the
+  original failures before the patch. After the fix, full Python 3.11 x86
+  `-B -m unittest discover -s tests`: **897 tests OK / 12 SQL integration cases
+  skipped**, 16.067 s. Added one further dual-register framed-reply case, then
+  all **34 band tests passed**, 0.470 s. Syntax compilation of both changed
+  Python files and `git diff --check` passed (Git also emitted its preexisting
+  generated migration LF/CRLF advisory; no generated file was edited here).
+- **Files/remaining:** changed the existing band client/test file and updated
+  HARDWARE_ARCHITECTURE and TESTING_AND_RELEASE plus this record. Preserved all
+  unrelated feature/build changes. No SQL/U: access, build, commit or push.
+  Next: close/rebuild/reconnect the packaged app to check default-only UI and
+  boot confirmation. Physical dual-register detection, actual writes/default
+  application/reboot, settling, full acquisition and deployment remain pending.
+
+### 2026-11-30 — OSX-150 operating/boot band workflow (uncommitted against `92ce107`)
+
+- **Approval:** user approved automatic CLI capability detection, explicit manual
+  fallback, changes on both board types, and a single immutable band per run;
+  explicitly extended approval to editing `mems.dband` with a restart notice and
+  optional immediate current-band change. No device reboot or hardware test was
+  requested/performed by this implementation.
+- **Implemented:** fixed allowlisted band commands in `hardware/santec_band.py`,
+  optical-switch adapter methods and exclusive manager operations; domain evidence
+  in `domain/switch_band.py`, transient controller in `application/switch_band.py`,
+  operator dialogs/panel and main-window mixin in `ui/switch_band*.py`. Normal
+  USB/SCPI connection remains available when CLI/register detection fails. Only
+  explicit unsupported-register replies allow the default-only interpretation;
+  timeouts, generic errors, malformed values and binary reads do not identify a
+  board type. Commands follow the user's `readreg`/`writereg` examples with existing
+  raw TCP/2323 + CRLF defaults; no `b0` prefix or binary register decoder was guessed.
+- **Operator behavior:** assigned/readable IP needs no readiness popup. Unset
+  `.99.10`, unavailable IP or CLI failure shows current IP/error and Recheck IP,
+  Continue Without, Cancel. Manual selection is explicit and recorded. Old boards
+  write the boot default through `mems.band`, require restart/boot confirmation,
+  and recommend the newer board version. New boards expose current and default
+  independently, verify readback/unchanged other register, warn when reboot would
+  revert current band, and offer Change Current Band Too after a default write.
+  All writes are blocked during acquisition/reference/leased tools/pending saves.
+- **Run/data boundaries:** loaded operating band stays read-only and loading never
+  changes hardware. New/continued/retested automatic acquisitions refresh band
+  evidence; mismatch offers a new run, restoration, or cancellation. Dual-register
+  runs read current band before pairs and before writes, including database retries
+  retaining the same UUID. Failure clears temporary data, finishes cleanup, and
+  defers resolution until thread completion. Workspace clear/load/reconnect/close
+  cancel delayed start callbacks. Defaults and manual selections never claim
+  electronically verified current state. The existing run hardware JSON records
+  optional `switch.band` evidence and IL_RUNS.operating_band remains authoritative;
+  no new tables, migrations or historical backfill. Assignment-wide replacement
+  cohorts and fingerprints now include band, excluding opposite-band front/extra
+  and verification measurements. Existing saved analyses may become stale and
+  should be recalculated; physical mapping history and COC band checks are retained.
+- **Verification:** full Python 3.11 x86 `-B -m unittest discover -s tests`:
+  **891 tests OK, 12 SQL integration cases skipped**, 32.875 s. The 27 new band
+  tests cover fake sockets, both register contracts, writes/readback, manual/IP
+  dialogs, stale results, lease release and USB preservation, default/current
+  choices, pending-start cancellation, original-run identity, worker mismatch
+  cleanup, guarded database retries, JSON evidence and cross-band analysis.
+  Earlier targeted regression: 234 tests OK (6.677 s); subsequent full run before
+  the final retry regression: 890 OK / 12 skipped (32.480 s). Syntax compilation
+  of 14 changed Python files passed using `compile()` without bytecode output;
+  final targeted rerun after type-annotation cleanup: 27 tests OK (0.524 s);
+  `git diff --check` passed. Reviewed offscreen light/dark panel and readiness/
+  change dialogs with a font explicitly registered only in the review process.
+- **Documentation:** updated HARDWARE_ARCHITECTURE, PROGRAM_DESIGN,
+  DATABASE_ARCHITECTURE, DATA_ARCHITECTURE, PROJECT_LAYOUT, TESTING_AND_RELEASE and
+  the root ILM_READING_GUIDE. No generated/build edits, live SQL access, U: access,
+  physical hardware commands, build, commit or push performed.
+- **Still unverified / next:** physical qualification on both board versions for
+  exact framing, raw replies, actual boot/current behavior, optical settling and
+  source/reference behavior; then packaged workstation tests of manual fallback,
+  default/current changes, reboot/stop/continue mismatch, write retry, band-aware
+  analysis and COC, and target display scaling. No invented band-settling delay
+  was added. Real hardware/SQL/deployment behavior is pending; this record does
+  not establish release acceptance or close those checks.
+
 ### 2026-11-23 — Desktop user/station session (uncommitted against `9d36144`)
 
 - **Approved scope / implemented:** mandatory initials and positive station

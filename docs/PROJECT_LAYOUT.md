@@ -7,6 +7,11 @@ packages.
 
 ## Source responsibilities
 
+OSX-150 band capability/evidence: `domain/switch_band.py`; transient asynchronous
+coordination: `application/switch_band.py`; operator presentation:
+`ui/switch_band.py` and `ui/switch_band_workflow.py`; fixed CLI band commands:
+`hardware/santec_band.py`. The existing hardware manager serializes these calls.
+
 ```text
 ilm_app.py, ILMReadLoss.py       Application entry points
 application/                     Workflow controllers, persistent hardware ownership/leases, measurement workers, support logging, run-start preflight/planning boundaries, and diagnostic tracing

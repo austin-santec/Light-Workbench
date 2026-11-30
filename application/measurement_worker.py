@@ -10,6 +10,7 @@ from PyQt5.QtCore import QObject, pyqtSignal, pyqtSlot
 
 from application.timing import LIVE_WRITE_INTERVAL_SECONDS
 from domain.measurement_timing import MeasurementTimingProfile
+from domain.switch_band import BandVerificationError, band_name
 from domain.measurement import (
     DARK_REFERENCE_THRESHOLD_DBM,
     NON_NEGATIVE_LOSS_THRESHOLD_DB,
@@ -62,6 +63,7 @@ class MeasurementWorker(QObject):
     completed = pyqtSignal()
     stopped = pyqtSignal()
     failed = pyqtSignal(str)
+    band_verification_failed = pyqtSignal(object)
     device_status_changed = pyqtSignal(object)
     extra_port_offer_required = pyqtSignal(int, object)
     extra_port_phase_changed = pyqtSignal(str, int, object)
@@ -97,10 +99,12 @@ class MeasurementWorker(QObject):
         extra_port_safety_limit: int | None = None,
         persistence_run_id: int | None = None,
         effective_channel_map: Mapping[int, int] | None = None,
+        expected_operating_band: str | None = None,
     ):
         super().__init__()
         self.power_meter = power_meter
         self.switch = switch
+        self.expected_operating_band = expected_operating_band
         self.hardware_session = OpticalTestSession(power_meter, switch=switch)
         self.channels = list(channels) if channels is not None else None
         self.reference_powers = dict(reference_powers)
@@ -212,6 +216,7 @@ class MeasurementWorker(QObject):
     def run(self):
         terminal_state = None
         terminal_message = None
+        band_error = None
         try:
             self._record(
                 SupportEventCategory.WORKFLOW,
@@ -322,6 +327,8 @@ class MeasurementWorker(QObject):
         except InterruptedError:
             terminal_state = "stopped"
         except Exception as error:
+            if isinstance(error, BandVerificationError):
+                band_error = error
             terminal_state = "failed"
             terminal_message = str(error)
             self._record(
@@ -378,6 +385,8 @@ class MeasurementWorker(QObject):
             )
             self.stopped.emit()
         elif terminal_state == "failed":
+            if band_error is not None:
+                self.band_verification_failed.emit(band_error)
             self.failed.emit(terminal_message or "Hardware worker failed.")
 
     def _emit_device_status(self, state, error=""):
@@ -656,6 +665,7 @@ class MeasurementWorker(QObject):
         self._raise_if_stopped()
 
         while True:
+            self._verify_run_band()
             wavelengths = self.measurement_configuration.opm_wavelengths_nm
             first_wavelength, second_wavelength = wavelengths
             measurement_uuid = uuid.uuid4()
@@ -887,6 +897,7 @@ class MeasurementWorker(QObject):
                         reading_state="accepted_pending_persistence",
                         status="success",
                     )
+                    self._verify_run_band()
                     self.persistence_requested.emit(decision)
                     if self._wait_for_persistence_ack(decision.token):
                         if emit_progress:
@@ -942,6 +953,7 @@ class MeasurementWorker(QObject):
                         status="rejected",
                     )
                     continue
+                self._verify_run_band()
                 self._record(
                     SupportEventCategory.OPERATOR,
                     "measurement.write_requested",
@@ -975,6 +987,18 @@ class MeasurementWorker(QObject):
                 status="requested",
             )
 
+    def _verify_run_band(self):
+        if self.expected_operating_band is None:
+            return
+        try:
+            actual = band_name(self.switch.read_current_band())
+        except Exception as error:
+            raise BandVerificationError(
+                self.expected_operating_band, None, str(error)
+            ) from error
+        if actual != self.expected_operating_band:
+            raise BandVerificationError(self.expected_operating_band, actual)
+
     def _wait_for_persistence_ack(self, token):
         """Wait until the exact provisional sample is durably acknowledged."""
         self._record(
@@ -989,6 +1013,19 @@ class MeasurementWorker(QObject):
         )
         while True:
             decision = self._wait_for_read_or_write()
+            if (
+                self.expected_operating_band is not None
+                and isinstance(decision, ProvisionalMeasurement)
+                and decision.token == token
+                and self._provisional_is_writeable(
+                    decision, token.logical_channel, token.physical_port
+                )
+            ):
+                # A database retry must recheck the band before another commit
+                # attempt, while retaining the same sample/UUID.
+                self._verify_run_band()
+                self.persistence_requested.emit(decision)
+                continue
             if not isinstance(decision, MeasurementPersistenceAcknowledgement):
                 # Do not let a repeat/read command turn a committed sample
                 # into a new provisional sample.  The operator can retry

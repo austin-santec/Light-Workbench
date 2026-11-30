@@ -33,6 +33,16 @@ represents one switch test of that unit.
 - Accepted channel measurements
 - Run-specific metadata
 
+Operating band is fixed when a run is created and retained on continuation and
+retest. OSX-150 band provenance is stored within the existing run hardware JSON;
+see DATABASE_ARCHITECTURE. Readback, operator-confirmed boot state and manual
+selection are distinct evidence sources, not interchangeable verification.
+Replacement analysis and effective measurement/verification projections exclude
+opposite-band runs and extra candidates; mapping history remains shared within
+the assignment. COC/composite qualification also requires matching bands.
+Changing the device band never relabels stored attempts. See HARDWARE_ARCHITECTURE
+for mismatch, restart, manual fallback and provisional-reading discard behavior.
+
 Reference values are measurement-session inputs and should not be treated as
 permanent unit data. Replacement analysis is derived from assignment-scoped
 source data, but each database calculation is persisted as an immutable

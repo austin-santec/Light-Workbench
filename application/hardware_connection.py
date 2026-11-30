@@ -33,6 +33,7 @@ class HardwareConnectionManager(QObject):
     snapshot_changed = pyqtSignal(object)
     operation_finished = pyqtSignal(str, object)
     switch_ip_query_finished = pyqtSignal(str, object, object)
+    switch_band_operation_finished = pyqtSignal(str, str, object, object)
     measurement_remote_mode_finished = pyqtSignal(object)
 
     def __init__(self, hardware_factory: HardwareFactory, parent=None, support_logger=None):
@@ -148,6 +149,33 @@ class HardwareConnectionManager(QObject):
 
         future.add_done_callback(notify)
         return future
+
+    def request_switch_band(self, operation_id: str, operation: str = "detect", value: int | None = None) -> Future:
+        """Run an allowlisted band operation under an exclusive switch lease."""
+        if operation not in ("detect", "current", "default"):
+            raise ValueError("Unknown band operation.")
+        future = self._submit(self._switch_band_operation, operation, value)
+
+        def notify(completed):
+            try:
+                result, error = completed.result(), None
+            except Exception as caught:
+                result, error = None, caught
+            self.switch_band_operation_finished.emit(operation_id, operation, result, error)
+
+        future.add_done_callback(notify)
+        return future
+
+    def _switch_band_operation(self, operation, value):
+        owner_token = object()
+        capability = HardwareCapability.OPTICAL_SWITCH
+        self._acquire(capability, owner_token, "Switch band", connect_if_needed=False)
+        try:
+            if operation == "detect":
+                return self.invoke(capability, owner_token, "get_band_state")
+            return self.invoke(capability, owner_token, "change_band", operation, value)
+        finally:
+            self._release(capability, owner_token)
 
     def disconnect_all(self) -> Future:
         return self._disconnect_capabilities(
@@ -552,7 +580,12 @@ class HardwareConnectionManager(QObject):
             method = getattr(device, method_name)
             return method(*args, **kwargs)
         except Exception as error:
-            self._mark_failed(capability, device, error)
+            # A rejected/unsupported CLI register or TCP failure must not tear
+            # down the otherwise usable USB/SCPI connection (manual fallback).
+            if method_name not in {"get_band_state", "change_band", "read_current_band"} or getattr(
+                error, "communication_failure", False
+            ):
+                self._mark_failed(capability, device, error)
             raise
 
     def _mark_failed(self, capability, device, error):
@@ -979,6 +1012,9 @@ class ManagedOpticalSwitch(_ManagedDevice):
 
     def get_ip_address(self):
         return self._invoke("get_ip_address")
+
+    def read_current_band(self) -> int:
+        return self._invoke("read_current_band")
 
     def set_trace_metadata(self, **metadata):
         if not self._acquired:

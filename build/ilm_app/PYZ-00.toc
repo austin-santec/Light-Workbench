@@ -142,6 +142,10 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\application\\support_logging.py',
    'PYMODULE'),
+  ('application.switch_band',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\application\\switch_band.py',
+   'PYMODULE'),
   ('application.timing',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\application\\timing.py',
@@ -462,6 +466,10 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\domain\\support_events.py',
    'PYMODULE'),
+  ('domain.switch_band',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\domain\\switch_band.py',
+   'PYMODULE'),
   ('domain.timing',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\domain\\timing.py',
@@ -591,6 +599,10 @@
   ('hardware.power_meter',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\hardware\\power_meter.py',
+   'PYMODULE'),
+  ('hardware.santec_band',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\hardware\\santec_band.py',
    'PYMODULE'),
   ('hardware.santec_cli',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
@@ -1661,6 +1673,14 @@
   ('ui.support_logs',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\ui\\support_logs.py',
+   'PYMODULE'),
+  ('ui.switch_band',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\ui\\switch_band.py',
+   'PYMODULE'),
+  ('ui.switch_band_workflow',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\ui\\switch_band_workflow.py',
    'PYMODULE'),
   ('ui.switch_ip',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '

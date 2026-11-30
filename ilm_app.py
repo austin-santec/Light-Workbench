@@ -230,6 +230,8 @@ from ui.collapsible_group_box import CollapsibleGroupBox
 from ui.unit_folder_lookup import UnitFolderLookupDialog
 from ui.unit_notes import UnitNotesDialog
 from ui.operator_session import OperatorSessionDialog
+from ui.switch_band import SwitchBandPanel
+from ui.switch_band_workflow import SwitchBandWorkflowMixin
 from domain.support_events import SupportEventCategory, SupportLogLevel
 from config.app_config import DEFAULT_PATHS
 from domain.measurement_timing import (
@@ -855,7 +857,7 @@ class ShortcutButton(QPushButton):
         self.setAccessibleName(str(title))
 
 
-class MainWindow(QMainWindow):
+class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
     reference_values_changed = pyqtSignal(float, float)
 
     def __init__(
@@ -963,6 +965,7 @@ class MainWindow(QMainWindow):
             self,
             support_logger=self.support_logger,
         )
+        self._init_band_workflow()
         self.hardware_connection_manager.device_status_changed.connect(
             self._hardware_device_status_changed
         )
@@ -1215,6 +1218,7 @@ class MainWindow(QMainWindow):
         self.hardware_controller.completed.connect(self.hardware_completed)
         self.hardware_controller.stopped.connect(self.hardware_stopped)
         self.hardware_controller.failed.connect(self.hardware_failed)
+        self.hardware_controller.band_verification_failed.connect(self._band_verification_failed)
         self.hardware_controller.thread_finished.connect(
             self.hardware_thread_finished
         )
@@ -1580,6 +1584,8 @@ class MainWindow(QMainWindow):
             )
         self._refresh_void_run_control()
 
+        self._refresh_band_controls()
+
     def _set_run_purpose_editable(self, editable: bool):
         """Keep purpose immutable for loaded history and active runs."""
 
@@ -1644,6 +1650,7 @@ class MainWindow(QMainWindow):
             or self.database_pending_measurement is not None
             or self._pending_timing_finish is not None
             or self._pending_timing_start is not None
+            or self.switch_band_controller.busy
             or any(
                 self.hardware_connection_manager.snapshot(capability).owner
                 for capability in HardwareCapability
@@ -2327,6 +2334,11 @@ class MainWindow(QMainWindow):
         self.hardware_part_number.currentTextChanged.connect(
             self._refresh_front_panel_channel_count_label
         )
+        self.switch_band_panel = SwitchBandPanel()
+        self.switch_band_panel.setVisible(False)
+        self.switch_band_panel.refresh.clicked.connect(self.refresh_switch_band)
+        self.switch_band_panel.change.clicked.connect(self.change_switch_band)
+        hardware_setup_layout.addWidget(self.switch_band_panel, 10, 0, 1, 4)
         self._scale_hardware_setup_fonts(hardware_setup_box, 1.2)
         self._refresh_reference_controls()
         self._refresh_wavelength_mode_ui()
@@ -3578,6 +3590,9 @@ class MainWindow(QMainWindow):
             if self.database_run_context is not None
             else None
         )
+        # Cancel any delayed Start Run queued behind band detection.
+        self._cancel_pending_band_start()
+        self._band_issue = None
         self._active_part_lookup_request = None
         self.current_run_workflow = None
         self._post_run_recommendation_prompt_workflow_id = None
@@ -3633,6 +3648,7 @@ class MainWindow(QMainWindow):
         self._refresh_operator_session_display()
         self.hardware_run_number.setValue(1)
         self._set_run_purpose("production", editable=True)
+        self._refresh_band_controls()
         self.update_channel_mode_controls(self.hardware_channel_mode.currentIndex())
         self._refresh_front_panel_channel_count_label()
 
@@ -4993,6 +5009,7 @@ class MainWindow(QMainWindow):
         self.load_path(csv_path)
 
     def load_path(self, path: Path):
+        self._cancel_pending_band_start()
         try:
             run_data = self.run_repository.load_csv(path)
         except (OSError, ValueError) as error:
@@ -5579,6 +5596,7 @@ class MainWindow(QMainWindow):
                 "serial": switch.serial_number,
                 "firmware": switch.firmware_version,
                 "scpi_configured_channel_count": switch.configured_channel_count,
+                "band": dict(self._run_band_evidence),
             },
             "channel_mode": (
                 "extra_channels_only"
@@ -5776,6 +5794,9 @@ class MainWindow(QMainWindow):
 
     def _apply_database_run_context(self, context, *, update_setup=True):
         """Publish one committed database snapshot to existing UI consumers."""
+        if update_setup:
+            self._cancel_pending_band_start()
+            self._band_issue = None
         publication_started = time.perf_counter()
         ui_stage_timings = {}
         previous_analysis_id = (
@@ -6214,6 +6235,8 @@ class MainWindow(QMainWindow):
         return True
 
     def start_hardware(self, channels=None, retest=False):
+        if not self._band_start_gate(channels, retest):
+            return
         try:
             return self._start_hardware(channels=channels, retest=retest)
         finally:
@@ -6221,6 +6244,11 @@ class MainWindow(QMainWindow):
             # displayed as if they belonged to the historical loaded run.
             if self.operator_session is not None:
                 self._restore_operator_setup()
+            if self.run_data is not None:
+                self.hardware_operating_band.setCurrentText(
+                    self.run_data.metadata.get("Operating band", "O band")
+                )
+            self._refresh_band_controls()
 
     def _start_hardware(self, channels=None, retest=False):
         if self._pending_timing_finish is not None:
@@ -6251,6 +6279,11 @@ class MainWindow(QMainWindow):
                     selected_extra_only = False
                 run_mode = "new"
                 retest = False
+        band_preparation = self._prepare_band_run(run_mode, retest, channels)
+        if band_preparation is None:
+            return
+        run_mode, retest = band_preparation
+        selected_extra_only = self._is_extra_only_channel_mode()
         if (
             selected_extra_only
             and run_mode == "continue"
@@ -7073,6 +7106,10 @@ class MainWindow(QMainWindow):
 
         request = build_hardware_run_request(
             preparation,
+            expected_operating_band=(
+                self.run_data.metadata.get("Operating band")
+                if self._active_band_readback else None
+            ),
             meter=meter,
             switch=switch,
             reference_powers=dict(
@@ -8217,6 +8254,11 @@ class MainWindow(QMainWindow):
             provisional is not None
             and self._database_persistence_waiting_for_ack
         ):
+            if self._active_band_readback:
+                self._database_write_request_in_flight = True
+                self.write_hardware_button.setEnabled(False)
+                self._hardware_command("write_current", provisional)
+                return True
             # The worker is already blocked on this token after a prior
             # database failure. Retry persistence directly; sending another
             # write decision would be interpreted as an invalid command while
@@ -9370,7 +9412,8 @@ class MainWindow(QMainWindow):
         self.active_run_reference_snapshot = None
         self._set_run_purpose_editable(False)
         self.refresh_run_status(include_composite=False)
-        QMessageBox.critical(self, "Hardware run stopped", message)
+        if self._band_issue is None:
+            QMessageBox.critical(self, "Hardware run stopped", message)
 
     def _finish_extra_port_ui(self):
         self.write_hardware_button.set_title("Write IL")
@@ -9442,6 +9485,9 @@ class MainWindow(QMainWindow):
         self.hardware_live_indicator.setVisible(False)
         self.change_hardware_channel_button.setEnabled(False)
         self.set_open_csv_available(True)
+
+        if self._band_issue is not None:
+            QTimer.singleShot(0, self._resolve_failed_band_run)
 
     def hardware_measurement_token_ready(self, token):
         """Retain the worker identity for the currently displayed sample."""
@@ -9558,6 +9604,8 @@ class MainWindow(QMainWindow):
             status="success",
         )
         self._save_workspace_splitter_state()
+        self._band_workflow_closed = True
+        self.switch_band_controller.reset()
         if self.support_logger is not None:
             self.support_logger.flush(0.5)
         event.accept()
@@ -11109,6 +11157,7 @@ class MainWindow(QMainWindow):
 
     def refresh_coc_controls(self):
         """Enable current-run and persisted-unit outputs independently."""
+        self._refresh_band_controls()
         current_readings = bool(self.run_data and self.run_data.measurements)
         history_available = bool(
             self.run_data and self.run_data.measurement_attempts
