@@ -7,6 +7,11 @@ packages.
 
 ## Source responsibilities
 
+OSX-150 band capability/evidence: `domain/switch_band.py`; transient asynchronous
+coordination: `application/switch_band.py`; operator presentation:
+`ui/switch_band.py` and `ui/switch_band_workflow.py`; fixed CLI band commands:
+`hardware/santec_band.py`. The existing hardware manager serializes these calls.
+
 ```text
 ilm_app.py, ILMReadLoss.py       Application entry points
 application/                     Workflow controllers, persistent hardware ownership/leases, measurement workers, support logging, run-start preflight/planning boundaries, and diagnostic tracing
@@ -25,6 +30,10 @@ appropriate package first, then exposed through a root-level facade only when
 existing imports need to remain compatible.
 
 ## Non-source content
+
+Desktop operator attribution is modeled in `domain/operator_session.py`;
+`ui/operator_session.py` owns the startup/change dialog. `ilm_app.py` composes
+the confirmed session and keeps it separate from loaded run identity.
 
 ```text
 assets/                          Application images and icon
@@ -60,6 +69,9 @@ packages.
   `domain/run_data.py`.
 - Two-part run completion/result assessment and stable status labels:
   `domain/run_status.py`.
+- Active test sessions and summaries: `domain/run_sessions.py`; monotonic clock
+  and background checkpoint worker: `application/run_session_timing.py`;
+  SQL/memory timing persistence: `infrastructure/database/run_sessions.py`.
 - Operator-selected SM/MM OPM/source profiles and legacy classification support:
   `domain/wavelengths.py`. UI and hardware adapters consume the resolved
   configuration rather than duplicating wavelength maps. Hardware identity is
@@ -92,6 +104,9 @@ packages.
   change orchestration live in `application/replacement_persistence_workflow.py`;
   its SQL-aware dialog lives in `ui/database_replacements.py`.
 - Administrator criteria INI persistence: `infrastructure/limit_profile_repository.py`.
+- Unit notes: entry formatting and conflict errors in `domain/unit_notes.py`;
+  save orchestration in `application/unit_notes_workflow.py`; dialog in
+  `ui/unit_notes.py`; optimistic SQL/memory saves in the database repositories.
 - Session-only administrator authorization and dialogs:
   `application/admin_session.py` and `ui/admin_config.py`.
 - Read-only accepted-reading history presentation and clipboard/export actions:

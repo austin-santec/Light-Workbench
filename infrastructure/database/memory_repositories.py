@@ -42,9 +42,16 @@ from domain.database_records import (
     require_utc,
 )
 from domain.run_purpose import VALID_RUN_PURPOSES
+from domain.unit_notes import (
+    UnitNotesConflictError,
+    UnitNotesNotFoundError,
+    normalise_notes,
+    notes_match,
+)
+from infrastructure.database.run_sessions import MemoryRunSessions
 
 
-class InMemoryRepositories:
+class InMemoryRepositories(MemoryRunSessions):
     """One shared in-memory store satisfying every repository protocol."""
 
     def __init__(self) -> None:
@@ -60,6 +67,7 @@ class InMemoryRepositories:
             int, ReplacementAnalysisRecommendationRecord
         ] = {}
         self._next_ids: dict[str, int] = {}
+        self._test_sessions = {}
         self._lock = RLock()
 
     @contextmanager
@@ -94,7 +102,6 @@ class InMemoryRepositories:
                 part_number=spec.part_number,
                 front_panel_channel_count=count,
                 unit_model=spec.unit_model,
-                notes=spec.notes,
             )
             self.units[existing.unit_id] = updated
             return updated
@@ -149,7 +156,6 @@ class InMemoryRepositories:
                 switch_model=model,
                 last_reported_scpi_channel_count=count,
                 firmware_version=spec.firmware_version,
-                notes=spec.notes,
             )
             self.switches[existing.switch_id] = updated
             return updated
@@ -163,6 +169,34 @@ class InMemoryRepositories:
         )
         self.switches[record.switch_id] = record
         return record
+
+    def update_unit_notes(
+        self, unit_id: int, expected_notes: str | None, new_notes: str | None
+    ) -> UnitRecord:
+        """Replace unit notes only if they still equal ``expected_notes``."""
+        with self._lock:
+            existing = self.units.get(int(unit_id))
+            if existing is None:
+                raise UnitNotesNotFoundError("Unit %s was not found." % unit_id)
+            if not notes_match(existing.notes, expected_notes):
+                raise UnitNotesConflictError(existing.notes)
+            updated = replace(existing, notes=normalise_notes(new_notes))
+            self.units[existing.unit_id] = updated
+            return updated
+
+    def update_switch_notes(
+        self, switch_id: int, expected_notes: str | None, new_notes: str | None
+    ) -> SwitchRecord:
+        """Replace switch notes only if they still equal ``expected_notes``."""
+        with self._lock:
+            existing = self.switches.get(int(switch_id))
+            if existing is None:
+                raise UnitNotesNotFoundError("Switch %s was not found." % switch_id)
+            if not notes_match(existing.notes, expected_notes):
+                raise UnitNotesConflictError(existing.notes)
+            updated = replace(existing, notes=normalise_notes(new_notes))
+            self.switches[existing.switch_id] = updated
+            return updated
 
     def get_active(self, unit_id: int) -> AssignmentRecord | None:
         return next(
@@ -318,6 +352,7 @@ class InMemoryRepositories:
 
             before_assignments = dict(self.assignments)
             before_runs = dict(self.runs)
+            before_test_sessions = dict(self._test_sessions)
             before_next_ids = dict(self._next_ids)
             try:
                 stopped_ids = []
@@ -341,6 +376,7 @@ class InMemoryRepositories:
                             run.assignment_id == item.assignment_id
                             and run.completion_status == "in_progress"
                         ):
+                            self._close_test_sessions(run.run_id)
                             self.runs[run.run_id] = replace(
                                 run,
                                 completion_status="stopped",
@@ -365,6 +401,7 @@ class InMemoryRepositories:
             except Exception:
                 self.assignments = before_assignments
                 self.runs = before_runs
+                self._test_sessions = before_test_sessions
                 self._next_ids = before_next_ids
                 raise
 
@@ -378,6 +415,7 @@ class InMemoryRepositories:
         with self._lock:
             before_assignments = dict(self.assignments)
             before_runs = dict(self.runs)
+            before_test_sessions = dict(self._test_sessions)
             before_next_ids = dict(self._next_ids)
             try:
                 installed, closed, stopped = self.install_fresh_pairing(
@@ -390,6 +428,7 @@ class InMemoryRepositories:
             except Exception:
                 self.assignments = before_assignments
                 self.runs = before_runs
+                self._test_sessions = before_test_sessions
                 self._next_ids = before_next_ids
                 raise
 
@@ -554,6 +593,18 @@ class InMemoryRepositories:
         )
 
     def finish(
+        self, run_id: int, completion_status: str, run_ended_at_utc: datetime, *,
+        analysis_status: str | None = None, void_info: RunVoidInfo | None = None,
+        timing_checkpoint=None,
+    ) -> RunRecord:
+        with self._lock:
+            return self._finish_locked(
+                run_id, completion_status, run_ended_at_utc,
+                analysis_status=analysis_status, void_info=void_info,
+                timing_checkpoint=timing_checkpoint,
+            )
+
+    def _finish_locked(
         self,
         run_id: int,
         completion_status: str,
@@ -561,6 +612,7 @@ class InMemoryRepositories:
         *,
         analysis_status: str | None = None,
         void_info: RunVoidInfo | None = None,
+        timing_checkpoint=None,
     ) -> RunRecord:
         if completion_status not in {"complete", "stopped", "failed"}:
             raise ValueError("Invalid terminal completion status")
@@ -584,6 +636,10 @@ class InMemoryRepositories:
                 if analysis_status is not None
                 else current.void_info
             ),
+        )
+        self._close_test_sessions(
+            updated.run_id, timing_checkpoint,
+            "completed" if completion_status == "complete" else completion_status,
         )
         self.runs[updated.run_id] = updated
         return updated
@@ -798,6 +854,11 @@ class InMemoryRepositories:
             return latest, history
 
     def append(self, spec: ReplacementSpec) -> ReplacementRecord:
+        return self._append_replacement(spec)
+
+    def _append_replacement(
+        self, spec: ReplacementSpec, validated_recommendation_ids=frozenset()
+    ) -> ReplacementRecord:
         with self._lock:
             assignment, switch = self._routing_context(
                 spec.assignment_id, require_active=True
@@ -844,16 +905,15 @@ class InMemoryRepositories:
                     raise ValueError(
                         "Source replacement recommendation belongs to another assignment"
                     )
-                try:
-                    self._validate_analysis_source_snapshot(
-                        source_run,
-                        analysis.result_details.get("source_snapshot", {}),
-                        analysis.source_measurement_high_watermark_id,
-                    )
-                except ValueError as error:
-                    raise ValueError(
-                        "Source replacement recommendation is stale"
-                    ) from error
+                if spec.source_recommendation_id not in validated_recommendation_ids:
+                    try:
+                        self._validate_analysis_source_snapshot(
+                            source_run,
+                            analysis.result_details.get("source_snapshot", {}),
+                            analysis.source_measurement_high_watermark_id,
+                        )
+                    except ValueError as error:
+                        raise ValueError("Source replacement recommendation is stale: %s" % error) from error
                 if (
                     recommendation.logical_channel != spec.logical_channel
                     or recommendation.candidate_physical_port
@@ -1336,8 +1396,9 @@ class InMemoryRepositories:
             spares_before = dict(self.spare_events)
             ids_before = dict(self._next_ids)
             try:
+                validated_ids = self._validate_recommendation_sources(specs)
                 for spec in specs:
-                    self.append(spec)
+                    self._append_replacement(spec, validated_ids)
                 for spec in spare_specs:
                     self.append_event(spec)
             except Exception:
@@ -1346,6 +1407,30 @@ class InMemoryRepositories:
                 self._next_ids = ids_before
                 raise
             return self.routing_snapshot_for_assignment(assignment_id)
+
+    def _validate_recommendation_sources(self, specs) -> frozenset[int]:
+        """Freeze source approval before applying any replacement in the batch."""
+        validated = set()
+        for spec in specs:
+            recommendation_id = spec.source_recommendation_id
+            if recommendation_id is None or recommendation_id in validated:
+                continue
+            recommendation = self.replacement_analysis_recommendations.get(recommendation_id)
+            if recommendation is None:
+                raise ValueError("Source replacement recommendation does not exist")
+            analysis = self.replacement_analyses[recommendation.analysis_id]
+            source_run = self.runs.get(analysis.run_id)
+            if source_run is None or source_run.assignment_id != spec.assignment_id:
+                raise ValueError("Source replacement recommendation belongs to another assignment")
+            try:
+                self._validate_analysis_source_snapshot(
+                    source_run, analysis.result_details.get("source_snapshot", {}),
+                    analysis.source_measurement_high_watermark_id,
+                )
+            except ValueError as error:
+                raise ValueError("Source replacement recommendation is stale: %s" % error) from error
+            validated.add(recommendation_id)
+        return frozenset(validated)
 
     def _routing_context(self, assignment_id: int, *, require_active: bool = False):
         assignment = self.assignments.get(int(assignment_id))

@@ -18,6 +18,8 @@ from hardware.visa_errors import (
     classify_switch_visa_error,
 )
 from hardware.santec_cli import SantecCliProfile, SantecCliRouter
+from hardware.santec_band import SantecBandClient
+from domain.switch_band import BandConnectionError, SwitchBandState
 from hardware.interfaces import LogicalChannelRouteResult
 
 
@@ -250,6 +252,7 @@ class SantecOpticalSwitch:
         address_observer: Callable[[str], None] | None = None,
         trace_callback=None,
         cli_router=None,
+        band_client=None,
     ):
         self.resource_manager = None
         self.instrument = None
@@ -270,6 +273,7 @@ class SantecOpticalSwitch:
         self._trace_metadata = {}
         self._routing_lock = threading.RLock()
         self._cli_router = cli_router
+        self._band_client = band_client or SantecBandClient(trace_callback=self._trace)
         if trace_callback is not None:
             self._trace_callbacks.append(trace_callback)
 
@@ -1115,6 +1119,33 @@ class SantecOpticalSwitch:
             if result.permits_provisional_measurement or result.status.value == "unverified":
                 time.sleep(SWITCH_SETTLING_TIME_SECONDS)
             return result
+
+    def get_band_state(self) -> SwitchBandState:
+        """Read the declared register capabilities without routing a channel."""
+        with self._routing_lock:
+            address = ""
+            try:
+                self._require_connection()
+                if self.model != "OSX-150":
+                    raise ValueError("CLI band control is available only for OSX-150.")
+                address = self.get_ip_address()
+                return self._band_client.detect(address)
+            except (OSError, ValueError) as error:
+                raise BandConnectionError(address, str(error)) from error
+
+    def change_band(self, target: str, value: int) -> SwitchBandState:
+        with self._routing_lock:
+            state = self.get_band_state()
+            try:
+                return self._band_client.write(state.address, state, target, value)
+            except (OSError, ValueError) as error:
+                raise BandConnectionError(state.address, str(error)) from error
+
+    def read_current_band(self) -> int:
+        with self._routing_lock:
+            # The run requests this only after detecting the dual-register board.
+            self._require_connection()
+            return self._band_client.read(self.get_ip_address(), "mems.band")
 
     def close(self) -> None:
         """Release both the instrument session and VISA resource manager."""

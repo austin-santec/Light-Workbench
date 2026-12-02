@@ -4,10 +4,46 @@
 
 ### Unit tests
 
+Desktop operator-session checks use fake startup dialogs, temporary QSettings,
+and memory repositories; they must not require SQL Server or hardware. Cover
+mandatory confirmation on each normal launch, blank initials/remembered station,
+exit before database/window initialization, normalization and validation, User
+menu placement, apply/cancel and busy guards, loaded versus session identity,
+Clear Workspace retention, continuation/retest mismatch choices, and current
+authors on new accepted attempts. Before release, manually check startup and
+User > Change User/Station... in the packaged app, both themes/display scaling,
+new runs, loaded history, cross-user continuation, and reference/device retention
+after clearing. Automated memory/fake tests do not qualify deployed SQL or
+hardware acquisition behavior.
+
 Use for calculations, validation, parsing, persistence transformations, and
 domain models. These tests should be fast and hardware-free.
 
 ### Adapter contract tests
+
+OSX-150 band tests in `tests/test_switch_band.py` use fake sockets, manager
+leases, workers and Qt dialogs. Cover both register contracts, exact allowlisted
+commands, echoed/partial replies, unknown/binary/invalid reads, explicit
+unsupported-register fallback versus timeout, .99.10/no-IP/manual/cancel paths,
+unchanged USB availability on CLI failure, current/default readback invariants,
+restart warnings and Change Current Band Too, immutable loaded band, fresh
+continuation checks, late results, pending-write retry checks and opposite-band
+analysis exclusion. Captured-response regressions cover the text plus four-byte
+status footer, fragmented success frames, exact Invalid register address errors,
+nonzero/unknown status, truncated frames and footer-only payload rejection.
+These automated tests use no physical hardware or live SQL. Read-only physical
+detection on one default-only board was separately recorded on 2026-11-30;
+it does not qualify writes, reboot behavior or the other board version.
+
+Before deployment, capture actual raw register responses and verify command
+framing on each board version. Exercise assigned/unassigned/unavailable IP,
+manual selection, actual O/C changes, default-only restart/boot confirmation,
+dual-board default and current independently, reboot reverting to default,
+stop/reconnect/continue mismatch resolution, and temporary-read discard with a
+database retry. Confirm source/reference behavior and optical settling with
+qualified equipment; do not infer it from register readback or invent a delay.
+Review the panel and dialogs in both themes at workstation scaling. The normal
+SCPI routing and extra-port CLI paths must retain their existing qualification.
 
 Use the same behavioral checks for simulated and vendor adapters where
 possible: connect, read, channel selection, invalid responses, and cleanup.
@@ -24,6 +60,20 @@ production database. Cover migrations, constraints, transaction rollback, UUID
 idempotency, atomic two-wavelength writes, attempt numbering, current-value
 views, and database-unavailable behavior. Historical bulk-import tests are not
 required by the approved clean-start design.
+
+Recommendation-linked replacement batches must verify that multiple queued
+recommendations save against one pre-save source state, retain their adoption
+links, and do not invalidate each other during the transaction. Cover genuine
+source changes and rollback after a later invalid candidate or insert failure.
+`tests/test_replacement_batch_save.py` exercises memory and fake DB-API paths;
+it does not establish actual SQL Server lock or concurrency behavior. Complete
+isolated SQL and packaged manual verification before closing that qualification.
+For the manual check, reload the saved run, confirm the analysis is current
+(recalculate if source data has changed), queue the intended recommendation
+pairs, save once, and reload to verify every recorded mapping and link. Record
+physical replacements already performed rather than repeating them. A new
+verification run must supply post-replacement measurements before they can
+qualify the new mappings for COC output.
 
 Database run-load performance instrumentation is hardware-free and must be
 tested with fake repositories, factories, clocks, and support loggers. The
@@ -130,8 +180,11 @@ that integration backup.
 
 COC coverage must include whole-pair multi-run overrides, run/criteria/physical
 port compatibility, strict 2.5000 dB publication blocking, optimization
-confirmation, 45/48 template selection, row trimming, merged ranges, print
-area, source-template immutability, and preservation of source run readings.
+confirmation, 45/48 base-template selection, row trimming, expansion beyond 48,
+merged ranges, print area and pagination, source-template immutability, and
+preservation of source run readings. Verify expanded COCs in Excel and on the
+target printer before deployment; workbook round trips alone do not establish
+printed layout.
 
 Run-purpose coverage must verify the Production default, production-report
 filtering, terminal completion policy, purpose display for loaded runs,
@@ -201,6 +254,20 @@ operator-confirmed unverified path, and prove that returning to a normal
 channel uses `CLOSe` and logical `CLOSe?` confirmation.
 
 ## Required checks
+
+Database session-timing coverage uses deterministic monotonic/UTC clocks and
+fake repositories/connections. Cover explicit stop/continue gaps, UUID retries,
+late/coalesced checkpoints, atomic final close/rollback, failed/uncertain saves,
+stale-session recovery at the last checkpoint, partial/legacy timing, pairing
+transitions, numeric report export, and assignment interval union. Migration
+0007 must preserve prior migrations and enforce one open session per run.
+The opt-in SQL migration cases verify the actual summary view and unique index
+only against `LWBTestDB_Integration`; fake SQL tests do not qualify T-SQL execution.
+Before deployment, manually test stop/continue across application restarts,
+forced termination on controlled test data, database outage/retry, concurrent
+station ownership, Run information/history, and the report columns in light/dark
+mode. Do not declare interrupted estimates exact or claim the update is ready
+on a target database until migration 0007 is applied and verified there.
 
 ```powershell
 python -m unittest discover -s tests

@@ -51,6 +51,7 @@ class HardwareRunRequest:
     )
     persistence_run_id: int | None = None
     effective_channel_map: Mapping[int, int] | None = None
+    expected_operating_band: str | None = None
 
 
 class HardwareRunController(QObject):
@@ -69,6 +70,7 @@ class HardwareRunController(QObject):
     completed = pyqtSignal()
     stopped = pyqtSignal()
     failed = pyqtSignal(str)
+    band_verification_failed = pyqtSignal(object)
     thread_finished = pyqtSignal()
     state_changed = pyqtSignal(object)
     device_status_changed = pyqtSignal(object)
@@ -152,6 +154,7 @@ class HardwareRunController(QObject):
                 extra_channel_routing_method=request.extra_channel_routing_method,
                 persistence_run_id=request.persistence_run_id,
                 effective_channel_map=request.effective_channel_map,
+                expected_operating_band=request.expected_operating_band,
             )
             thread = QThread(self)
             worker.moveToThread(thread)
@@ -183,6 +186,7 @@ class HardwareRunController(QObject):
             raise
 
     def _connect_worker(self, worker: QObject, thread: QThread) -> None:
+        worker.band_verification_failed.connect(self.band_verification_failed)
         worker.channel_selection_required.connect(self._relay_channel_selection)
         worker.continuation_selection_required.connect(
             self._relay_continuation_selection

@@ -16,6 +16,18 @@ hardcoded around the current ILM hardware.
 
 ## Current runtime boundaries
 
+OSX-150 band control uses `application/switch_band.py` for transient asynchronous
+state, `domain/switch_band.py` for band values/evidence, and
+`ui/switch_band.py` plus `ui/switch_band_workflow.py` for main-window presentation.
+The existing hardware manager owns serialized register operations; vendor
+commands remain in `hardware/santec_band.py` and the optical-switch adapter.
+Automatic detection, explicit manual fallback, both board contracts and restart
+rules are specified in HARDWARE_ARCHITECTURE. The setup band describes the
+loaded run, while the separate panel describes connected hardware. Loading a
+run never writes hardware. Run band is immutable across stop/continue/retest;
+changing band requires a separate run or restoring the original device band.
+Band metadata uses the existing hardware snapshot; no new table is needed.
+
 The desktop composition and main window remain centered in `ilm_app.py`, with
 supporting application, domain, hardware, infrastructure, and UI packages.
 Root-level modules retained for older imports are compatibility surfaces, not
@@ -24,6 +36,33 @@ the preferred location for new responsibilities.
 The current entry point is `ilm_app.py`. `ILMReadLoss.py` is an older console
 workflow and should be treated as legacy unless a change explicitly requires
 maintaining it.
+
+**Desktop operator session**
+
+Every normal desktop launch confirms tester initials and a positive station
+number in `ui/operator_session.py` before constructing the main window or
+initializing its database workflow. Initials start blank and are normalized to
+uppercase; only the last station is remembered in per-user QSettings. Exit or
+closing the startup dialog ends startup. The standalone `--check-dependencies`
+utility does not start a testing session.
+
+`domain/operator_session.py` holds the immutable current identity, injected by
+the entry point into `MainWindow`. The header displays that identity and
+`User > Change User/Station...` explicitly replaces it. Cancel preserves it.
+Changing identity is blocked during acquisition, reference calculation, leased
+hardware tools, and pending measurement/timing saves. This attribution is
+independent of Admin Mode and database authentication.
+
+Hardware Test Setup shows read-only session initials/station for a new run,
+or the original saved initials/station for a loaded run. Loading history never
+changes the current session. New runs use the session identity; continuation
+and retests retain original run identity and attribute new accepted attempts
+to the current user. A session/run mismatch explicitly offers a new run,
+continuation retaining original attribution, or cancellation. Starting a new
+run still follows the normal compatibility, criteria, and channel checks.
+New analyses and reference context use the session operator; notes and
+replacement dialogs default to that operator rather than a historical tester.
+Existing explicit operator-entry fields in those dialogs remain available.
 
 Typed, vendor-neutral domain models are defined in `domain/models.py`.
 Shared default paths and injectable path bundles are defined in
@@ -202,7 +241,8 @@ not command or verify the hardware map. Assignment-scoped measurements,
 replacements, spares, analyses, and COC inputs never cross the transition.
 
 `domain/part_numbers.py` owns supported OSX part-number parsing. Its validated
-three-digit channel field is the authoritative front-panel production count.
+numeric channel field (at least three digits) is the authoritative front-panel
+production count. There is no arbitrary 48-channel application ceiling.
 The switch's SCPI-configured count is only a diagnostic/routing snapshot and is
 not physical capacity. Replacement analysis and COC preparation consume the
 part-number count and confirmed committed extra-port measurements; they do not
@@ -220,6 +260,8 @@ recommendations when the selected profile enables them. It validates the
 approved COC combinations: OSX-100 SM (1310/1550), OSX-100 MM (850/1300),
 and OSX-150 SM (1310/1550). OSX-150 MM remains unsupported. It has no Qt,
 filesystem, workbook, or hardware dependency.
+For a count above 48, the matching 48-channel COC template is extended in the
+generated workbook; the source template remains unchanged.
 COC preparation is operator-initiated only: the main window's explicit
 Write COC... button and File-menu action call the validated workflow. Run
 completion, manual stop, failure, and worker cleanup do not offer or prepare a
@@ -304,10 +346,22 @@ graphics restoration remain infrastructure concerns rather than UI logic.
 `domain/comparison.py` owns read-only measurement indexing and comparison-value
 formatting. `domain/timing.py` owns switch-test session duration and metadata
 rules; Live IL and Red Light tools do not instantiate that timer.
+Database timing additionally uses `domain/run_sessions.py` for immutable
+checkpoints and summaries, `application/run_session_timing.py` for a monotonic
+clock and single-in-flight background checkpoint writes, and
+`infrastructure/database/run_sessions.py` for SQL/memory repository contracts.
+One interval is saved per acquisition start/continuation; normal session close
+and run lifecycle closure are atomic. Frozen final payloads survive in-memory
+retries; interrupted or historically incomplete timing is explicitly labeled.
+Run information and reports consume loaded timing records without adding
+repository calls during automatic UI publication. No hardware timing settings,
+measurement acceptance rules, or COC eligibility are changed by this feature.
 
 `domain/raw_export.py` owns pure formatting of accepted measurements for
 clipboard transfer. It produces Excel-compatible tab-separated text and has no
-Qt, filesystem, or hardware dependencies.
+Qt, filesystem, or hardware dependencies. Copy Raw Data asks for 0-4 decimal
+places, defaults to two, and rounds only the clipboard text; cancelling leaves
+the clipboard unchanged. The four-place maximum matches SQL's saved IL scale.
 
 `domain/run_data.py` owns the loaded-run model and over-limit rules. CSV
 formatting and compatibility parsing live in
@@ -370,9 +424,33 @@ interaction.
 `application/part_number_lookup.py` owns background execution for the optional
 network-backed part-number lookup. The main window projects the serial from a
 newly connected supported switch into the setup form only when no run is
-loaded or active, then applies a lookup result only if its request and serial
-are still current. Lookup failure remains separate from hardware readiness and
-never writes run data.
+loaded or active, then applies a lookup result only if its request, serial,
+and detected model are still current. Automatic lookup, manual lookup, the
+folder-opening action, and the COC missing-part fallback share model-specific
+directory resolution through `infrastructure/coc_exporter.py`. Loaded runs
+and COCs use saved identity rather than an unrelated connected switch; unknown
+models require an unambiguous search of both model directories. The lookup
+only enumerates directory names and never opens or modifies product-log files.
+Lookup failure remains separate from hardware readiness and never writes run
+data. See DATA_ARCHITECTURE for the lookup roots and failure rules.
+
+`ui/unit_folder_lookup.py` presents Tools > Lookup Unit Folder. Its dedicated
+`UnitFolderLookupController` uses the existing background lookup lifecycle,
+including closed-dialog and stale-request suppression. It shares read-only
+directory resolution with part-number lookup and opens only the selected unit
+directory in File Explorer. Its connected-unit prefill and manual searches
+do not modify setup fields, saved run data, or product-log files.
+
+`ui/unit_notes.py` presents unit notes stored in SQL `UNITS.notes`. It opens
+from the Run information `Unit Notes...` button for the loaded database run's
+unit, or from Tools > Unit Notes..., which finds an existing unit by
+main-board serial and never creates one. Saved notes are read-only; `Add Note`
+appends an entry headed with local time and the required `Added by` name
+(prefilled from the current session user). Only an active administrator session may rewrite
+the existing text. `application/unit_notes_workflow.py` passes the text the
+dialog loaded with every save; if another station changed it, the dialog
+reloads the latest notes and keeps the operator's draft. Note text is never
+written to support logs. Starting a run does not change unit or switch notes.
 
 `domain/hardware_connection.py` defines capability, readiness, snapshot, and
 ownership errors without importing Qt or vendor drivers. Normal-run readiness
@@ -438,8 +516,8 @@ behavior.
 loaded run context, setup form, pending reading state, table, comparison,
 analysis, and run-specific controls to their startup presentation without
 deleting persisted data. It deliberately retains hardware-manager connections,
-database-health state, wavelength mode, settings, and the session-scoped
-reference bank. The action is unavailable while acquisition, reference
+database-health state, wavelength mode, settings, the current user/station,
+and the session-scoped reference bank. The action is unavailable while acquisition, reference
 calculation, or measurement persistence is active.
 
 The Power Measurement Diagnostics dialog places its in-memory variation

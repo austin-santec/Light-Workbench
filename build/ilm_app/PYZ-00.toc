@@ -130,6 +130,10 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\application\\run_preflight.py',
    'PYMODULE'),
+  ('application.run_session_timing',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\application\\run_session_timing.py',
+   'PYMODULE'),
   ('application.run_start',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\application\\run_start.py',
@@ -138,9 +142,17 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\application\\support_logging.py',
    'PYMODULE'),
+  ('application.switch_band',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\application\\switch_band.py',
+   'PYMODULE'),
   ('application.timing',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\application\\timing.py',
+   'PYMODULE'),
+  ('application.unit_notes_workflow',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\application\\unit_notes_workflow.py',
    'PYMODULE'),
   ('application.unit_switch_workflow',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
@@ -406,6 +418,10 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\domain\\models.py',
    'PYMODULE'),
+  ('domain.operator_session',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\domain\\operator_session.py',
+   'PYMODULE'),
   ('domain.part_numbers',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\domain\\part_numbers.py',
@@ -438,6 +454,10 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\domain\\run_purpose.py',
    'PYMODULE'),
+  ('domain.run_sessions',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\domain\\run_sessions.py',
+   'PYMODULE'),
   ('domain.run_status',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\domain\\run_status.py',
@@ -446,9 +466,17 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\domain\\support_events.py',
    'PYMODULE'),
+  ('domain.switch_band',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\domain\\switch_band.py',
+   'PYMODULE'),
   ('domain.timing',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\domain\\timing.py',
+   'PYMODULE'),
+  ('domain.unit_notes',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\domain\\unit_notes.py',
    'PYMODULE'),
   ('domain.unit_switch_assignments',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
@@ -571,6 +599,10 @@
   ('hardware.power_meter',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\hardware\\power_meter.py',
+   'PYMODULE'),
+  ('hardware.santec_band',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\hardware\\santec_band.py',
    'PYMODULE'),
   ('hardware.santec_cli',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
@@ -712,6 +744,10 @@
   ('infrastructure.database.preflight',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\infrastructure\\database\\preflight.py',
+   'PYMODULE'),
+  ('infrastructure.database.run_sessions',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\infrastructure\\database\\run_sessions.py',
    'PYMODULE'),
   ('infrastructure.database.runtime',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
@@ -1618,6 +1654,10 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\ui\\live_il_reading.py',
    'PYMODULE'),
+  ('ui.operator_session',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\ui\\operator_session.py',
+   'PYMODULE'),
   ('ui.power_measurement_diagnostics',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\ui\\power_measurement_diagnostics.py',
@@ -1634,6 +1674,14 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\ui\\support_logs.py',
    'PYMODULE'),
+  ('ui.switch_band',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\ui\\switch_band.py',
+   'PYMODULE'),
+  ('ui.switch_band_workflow',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\ui\\switch_band_workflow.py',
+   'PYMODULE'),
   ('ui.switch_ip',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\ui\\switch_ip.py',
@@ -1641,6 +1689,14 @@
   ('ui.timing_profiles',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\ui\\timing_profiles.py',
+   'PYMODULE'),
+  ('ui.unit_folder_lookup',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\ui\\unit_folder_lookup.py',
+   'PYMODULE'),
+  ('ui.unit_notes',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\ui\\unit_notes.py',
    'PYMODULE'),
   ('urllib',
    'C:\\Users\\Austin\\AppData\\Local\\Programs\\Python\\Python311-32\\Lib\\urllib\\__init__.py',

@@ -5,7 +5,9 @@
 Status: implemented through assignment-scoped iterative replacement analysis,
 permanent run voiding, persistent analysis history, and read-only database
 reporting. The current schema includes forward-only migrations through
-`0006_authoritative_channel_roles.sql`.
+`0007_run_test_sessions.sql`. Migration 0007 adds durable active-test sessions
+and `vw_RunTimingSummary`; source implementation is present, but applying it
+and verifying it against a target SQL Server is a separate deployment step.
 
 Migration `0006` reclassifies only legacy measurements that are unambiguously
 extra candidates: both their stored logical channel and physical port exceed
@@ -161,6 +163,7 @@ UNIT_SWITCH_ASSIGNMENTS <----- SWITCHES
   |
   +---- IL_RUNS
   |       |
+  |       +---- IL_RUN_SESSIONS
   |       +---- IL_MEASUREMENTS
   |       +---- REPLACEMENT_ANALYSES
   |               |
@@ -238,6 +241,12 @@ Rules:
 - Part number and channel count remain nullable so an explicitly authorized
   administrative exception can still be represented; normal production
   preflight is responsible for requiring them.
+- `notes` holds operator-maintained unit notes. Run-start identity refresh
+  (`get_or_create`) writes `notes` only when it inserts a new unit; refreshing
+  an existing unit never changes them. Notes change only through
+  `update_unit_notes`, which locks the row (`UPDLOCK, HOLDLOCK`) and rejects
+  the save if the stored text differs from the text the operator loaded.
+  Blank notes are stored as `NULL`. No schema change was required.
 
 ### `SWITCHES`
 
@@ -258,6 +267,9 @@ Rules:
 
 - `switch_serial` is unique.
 - `last_reported_scpi_channel_count` is greater than zero.
+- `notes` follows the same preservation rule as `UNITS.notes`: identity
+  refresh never overwrites existing notes, and `update_switch_notes` performs
+  the same optimistic, row-locked save. No switch-notes UI exists yet.
 - `UNITS.front_panel_channel_count`, derived from the part number, is the
   customer-channel boundary. No assumed total physical capacity is stored.
 - The logical channel map does not belong here because it applies to a
@@ -300,6 +312,60 @@ Rules:
 - Filtered unique indexes allow at most one active assignment per unit and at
   most one active assignment per switch where `removed_at_utc IS NULL`.
 
+### `IL_RUN_SESSIONS`
+
+One active-testing interval per start/continuation/retest of a database run.
+No historical sessions are fabricated by migration 0007.
+
+| Field | SQL Server type | Description |
+| --- | --- | --- |
+| `session_id` | `BIGINT IDENTITY` | Primary key |
+| `run_id` | `BIGINT` | Foreign key to the tested run/assignment |
+| `client_session_uuid` | `UNIQUEIDENTIFIER` | Unique retry identity, retained across uncertain commits |
+| `started_at_utc` | `DATETIME2(3)` | Start after preflight, before worker acquisition starts |
+| `ended_at_utc` | `DATETIME2(3) NULL` | Exact normal end or last durable checkpoint on interruption |
+| `active_duration_ms` | `BIGINT` | Nonnegative absolute monotonic counter; never an additive retry delta |
+| `last_checkpoint_at_utc` | `DATETIME2(3)` | Last durably reported timing instant |
+| `end_reason` | `VARCHAR(20) NULL` | `completed`, `stopped`, `failed`, or `interrupted`; null while open |
+| `timing_quality` | `VARCHAR(30)` | `confirmed`, `checkpoint_estimate`, or `partial` |
+
+A filtered unique index permits at most one open session per run. A new UUID
+cannot take over a recently checkpointed session. On explicit continuation,
+an open session whose checkpoint is at least 90 seconds old is closed at that
+checkpoint with estimated quality, never at restart time. This is a timing
+liveness safeguard, not a hardware lock; workstation clocks must be synchronized.
+
+The application submits coalesced background checkpoints approximately every
+30 seconds and after accepted measurement commits. These writes are separate
+from measurement transactions and never alter measurement acceptance. Outages
+can extend checkpoint gaps; interrupted timing is not claimed exact. A final
+session close and normal run lifecycle transition share one transaction.
+Coverage-reconciliation/cleanup paths may close only the timing interval while
+leaving the incomplete run available for continuation. Pairing transitions
+close affected open intervals at their last checkpoint as estimated history.
+
+Final payloads are frozen for retry, so a database outage after Stop does not
+accumulate retry downtime. The UI retains a failed final save in memory and
+offers Retry Timing Save; clearing/starting another test and clean shutdown
+cannot silently discard it. There is no local timing outbox. If the process
+is terminated, subsequent recovery uses durable checkpoints. Uncertain start
+commits retain their UUID and are settled as zero-duration failed sessions
+because no acquisition was launched.
+
+`vw_RunTimingSummary` exposes `timing_session_count`, `active_test_ms`,
+`elapsed_ms`, `stopped_ms`, and summary `timing_quality` per run. Elapsed time
+is original run creation through final end (or current UTC while open).
+Stopped time is elapsed minus active only for fully confirmed coverage;
+otherwise it is null. No sessions means unavailable active/stopped time, not
+zero. An open interval is reported as provisional. The first tracked interval
+on a pre-existing continued/retested run is partial; earlier time is unknown.
+
+Report run rows expose numeric seconds and quality. Assignment timing uses
+only runs selected by the report filters: summed effort and chronological
+interval union are separate metrics. Missing/partial/estimated/open evidence
+propagates to assignment quality. Run-level station/operator identity remains
+unchanged; sessions do not introduce a station registry or infer repair labor.
+
 ### `IL_RUNS`
 
 One record per Light Workbench test run.
@@ -315,7 +381,7 @@ One record per Light Workbench test run.
 | `tested_by` | `NVARCHAR(100)` | Operator |
 | `station_number` | `INT NULL` | Simple positive station identifier; legacy runs may be null |
 | `wavelength_mode` | `VARCHAR(2)` | `SM` or `MM` |
-| `operating_band` | `VARCHAR(20)` | O band or C band |
+| `operating_band` | `VARCHAR(20)` | O band or C band; fixed for the entire run |
 | `application_version` | `NVARCHAR(30)` | Light Workbench version |
 | `completion_status` | `VARCHAR(20)` | Run lifecycle status |
 | `run_purpose` | `VARCHAR(30)` | Purpose of the run |
@@ -334,13 +400,35 @@ One record per Light Workbench test run.
 changes. Retrying a create operation with the same UUID must resolve the
 existing run rather than create a duplicate.
 
-For new database-backed runs, the operator enters a positive station number in
-the Hardware Test Setup area. The station is stored on `IL_RUNS`, not in a
+New OSX-150 runs also capture `measurement_hardware_json.switch.band` provenance:
+capability, observed current/default values and network address when available,
+run band, UTC check timestamp, confirming operator and `source` (`cli_readback`,
+`operator_confirmed_boot`, or `manual_selection`). Default-only current values
+remain null. Manual-only snapshots may contain only source, run band, operator
+and timestamp. Original snapshots are not rewritten on continuation, and no
+historical band evidence is fabricated. Later checks/writes/failures are local
+support events. This extension requires no schema migration or new tables.
+
+Assignment replacement projections, verification and freshness fingerprints
+include operating band and exclude opposite-band runs/extra candidates. Physical
+mapping and replacement history remain assignment-scoped. Existing analyses
+may become stale under the new fingerprint; recalculate rather than rewrite
+their historical snapshots. COC compatibility continues to require matching bands.
+
+For new database-backed runs, the mandatory startup User / Station dialog
+supplies tester initials and a positive station number. User > Change
+User/Station... changes this session identity while idle. Hardware Test Setup
+shows read-only session values for a new run and saved values for loaded runs.
+The station is stored on `IL_RUNS`, not in a
 station registry. It is immutable after the run starts, is preserved through
 retests and continuation, and is shown as `Not recorded` for older runs that
 predate migration 0003. Loading an older run does not replace the session's
 station default. Admin Mode cannot bypass the station requirement for a new
-database run.
+database run. A continuation/retest under a different session identity prompts
+for a new run or explicit continuation preserving original run identity.
+New `IL_MEASUREMENTS.written_by` values and replacement-analysis authors use
+the current session operator; notes/replacement forms default to that user.
+No authentication, schema, or run-level station-history fields were added.
 
 Operator-facing `run_number` is allocated per unit by the run repository. The
 SQL implementation locks the unit row while it calculates the next number
@@ -668,6 +756,16 @@ generation nor opening the editor writes an event. An existing spare is
 undesignated only by an explicit operator selection saved as a new append-only
 event.
 
+Recommendation-linked batch saves validate every source analysis against the
+pre-save database state before inserting any replacement. That approval is
+local to the transaction; run and measurement source locks remain held until
+commit, alongside the assignment lock. A replacement inserted earlier in the
+same batch must not invalidate a later recommendation. Each individual write
+still verifies the current mapping, candidate evidence, recommendation identity,
+and unused recommendation link. A later replacement or spare failure rolls
+back the entire batch. Successful replacement recording normally makes the
+original analysis stale for subsequent operations and requires retest evidence.
+
 ### `vw_ConfirmedExtraPorts`
 
 Returns the newest eligible `extra_candidate` measurement for each
@@ -683,6 +781,14 @@ through `source_recommendation_id`. This makes recommendation adoption
 reportable without treating an advisory calculation as proof that the physical
 reroute occurred. A recommendation with no matching replacement is simply
 shown as unused.
+
+### `vw_RunTimingSummary`
+
+Returns active milliseconds, overall elapsed milliseconds, confirmed stopped
+milliseconds, session count, and timing quality for each run. Runs without
+session evidence retain null active/stopped values. Open, interrupted, and
+partial histories are distinguished from confirmed timing. See IL_RUN_SESSIONS
+above for the complete definitions; the view does not change run state.
 
 ## Required indexes
 
@@ -847,8 +953,9 @@ Resolved:
   planned.
 - SQL Server is authoritative for new run data on the database branch.
 - Support logs remain local.
-- The ten-table schema and four read-only views are the approved
-  baseline.
+- The current source schema has eleven tables (including migration tracking)
+  and five read-only views through migration 0007; the earlier ten-table,
+  four-view baseline remains historical.
 - Read-only reporting lives in Light Workbench and uses application/repository
   boundaries rather than SQL in Qt presentation code.
 

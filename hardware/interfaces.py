@@ -147,6 +147,14 @@ class DirectPhysicalPortRouter(Protocol):
         """Route a physical port and return a structured route result."""
 
 
+@runtime_checkable
+class SwitchBandReader(Protocol):
+    """Optional readback used only by runs with confirmed band capability."""
+
+    def read_current_band(self) -> int:
+        """Read the current band on a board with separate current/default registers."""
+
+
 def validate_wavelength_readings(
     readings: Mapping[int, float],
     wavelengths: Sequence[int] = WAVELENGTHS_NM,

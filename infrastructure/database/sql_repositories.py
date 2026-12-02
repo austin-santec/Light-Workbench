@@ -37,7 +37,14 @@ from domain.database_records import (
     UnitSpec,
     require_utc,
 )
+from domain.unit_notes import (
+    UnitNotesConflictError,
+    UnitNotesNotFoundError,
+    normalise_notes,
+    notes_match,
+)
 from infrastructure.database.connection import DatabaseConnectionFactory
+from infrastructure.database.run_sessions import SqlRunSessions
 
 
 def _json(value) -> str:
@@ -86,7 +93,7 @@ def _void_info(value: str | None) -> RunVoidInfo | None:
     )
 
 
-class SqlRepositories:
+class SqlRepositories(SqlRunSessions):
     """One SQL-backed provider satisfying all approved repository protocols."""
 
     def __init__(self, factory: DatabaseConnectionFactory) -> None:
@@ -125,17 +132,19 @@ class SqlRepositories:
                 ).fetchone()[0]
             else:
                 unit_id = row[0]
+                # Identity refresh never writes notes: run start builds specs
+                # without notes, and operator notes are saved only through
+                # update_unit_notes().
                 cursor.execute(
                     """
                     UPDATE dbo.UNITS SET
                         part_number = ?, front_panel_channel_count = ?,
-                        unit_model = ?, notes = ?, updated_at_utc = SYSUTCDATETIME()
+                        unit_model = ?, updated_at_utc = SYSUTCDATETIME()
                     WHERE unit_id = ?
                     """,
                     spec.part_number,
                     spec.front_panel_channel_count,
                     spec.unit_model,
-                    spec.notes,
                     unit_id,
                 )
             return self._unit_by_id(cursor, unit_id)
@@ -162,21 +171,67 @@ class SqlRepositories:
                 ).fetchone()[0]
             else:
                 switch_id = row[0]
+                # Identity refresh never writes notes; see update_switch_notes().
                 cursor.execute(
                     """
                     UPDATE dbo.SWITCHES SET
                         switch_model = ?, firmware_version = ?,
-                        last_reported_scpi_channel_count = ?, notes = ?,
+                        last_reported_scpi_channel_count = ?,
                         updated_at_utc = SYSUTCDATETIME()
                     WHERE switch_id = ?
                     """,
                     spec.switch_model,
                     spec.firmware_version,
                     spec.last_reported_scpi_channel_count,
-                    spec.notes,
                     switch_id,
                 )
             return self._switch_by_id(cursor, switch_id)
+
+    def update_unit_notes(
+        self, unit_id: int, expected_notes: str | None, new_notes: str | None
+    ) -> UnitRecord:
+        """Replace unit notes only if they still equal ``expected_notes``."""
+        with self._factory.transaction() as cursor:
+            row = cursor.execute(
+                "SELECT notes FROM dbo.UNITS WITH (UPDLOCK, HOLDLOCK) WHERE unit_id = ?",
+                int(unit_id),
+            ).fetchone()
+            if row is None:
+                raise UnitNotesNotFoundError("Unit %s was not found." % unit_id)
+            if not notes_match(row[0], expected_notes):
+                raise UnitNotesConflictError(row[0])
+            cursor.execute(
+                """
+                UPDATE dbo.UNITS SET notes = ?, updated_at_utc = SYSUTCDATETIME()
+                WHERE unit_id = ?
+                """,
+                normalise_notes(new_notes),
+                int(unit_id),
+            )
+            return self._unit_by_id(cursor, int(unit_id))
+
+    def update_switch_notes(
+        self, switch_id: int, expected_notes: str | None, new_notes: str | None
+    ) -> SwitchRecord:
+        """Replace switch notes only if they still equal ``expected_notes``."""
+        with self._factory.transaction() as cursor:
+            row = cursor.execute(
+                "SELECT notes FROM dbo.SWITCHES WITH (UPDLOCK, HOLDLOCK) WHERE switch_id = ?",
+                int(switch_id),
+            ).fetchone()
+            if row is None:
+                raise UnitNotesNotFoundError("Switch %s was not found." % switch_id)
+            if not notes_match(row[0], expected_notes):
+                raise UnitNotesConflictError(row[0])
+            cursor.execute(
+                """
+                UPDATE dbo.SWITCHES SET notes = ?, updated_at_utc = SYSUTCDATETIME()
+                WHERE switch_id = ?
+                """,
+                normalise_notes(new_notes),
+                int(switch_id),
+            )
+            return self._switch_by_id(cursor, int(switch_id))
 
     def get_unit(self, unit_id: int) -> UnitRecord | None:
         with self._factory.transaction() as cursor:
@@ -457,6 +512,8 @@ class SqlRepositories:
                     *assignment_ids,
                 ).fetchall()
                 stopped_ids = [int(row[0]) for row in run_rows]
+                for stopped_run_id in stopped_ids:
+                    self._close_test_sessions(cursor, stopped_run_id)
                 cursor.execute(
                     """
                     UPDATE dbo.IL_RUNS SET completion_status = 'stopped',
@@ -590,6 +647,8 @@ class SqlRepositories:
                         *assignment_ids,
                     ).fetchall()
                     stopped_ids_list = [int(row[0]) for row in run_rows]
+                    for stopped_run_id in stopped_ids_list:
+                        self._close_test_sessions(cursor, stopped_run_id)
                     cursor.execute(
                         "UPDATE dbo.IL_RUNS SET completion_status = 'stopped', "
                         "run_ended_at_utc = ?, analysis_status = 'pending', "
@@ -896,11 +955,16 @@ class SqlRepositories:
         *,
         analysis_status: str | None = None,
         void_info: RunVoidInfo | None = None,
+        timing_checkpoint=None,
     ) -> RunRecord:
         if completion_status not in {"complete", "stopped", "failed"}:
             raise ValueError("Invalid terminal completion status")
         ended = require_utc(run_ended_at_utc, "Run end time")
         with self._factory.transaction() as cursor:
+            cursor.execute(
+                "SELECT run_id FROM dbo.IL_RUNS WITH (UPDLOCK, HOLDLOCK) WHERE run_id = ?",
+                int(run_id),
+            ).fetchone()
             current_row = cursor.execute(
                 self._RUN_SELECT + " WHERE run.run_id = ?", int(run_id)
             ).fetchone()
@@ -917,6 +981,10 @@ class SqlRepositories:
                 raise ValueError("Invalid analysis status")
             if analysis_status == "excluded" and void_info is None:
                 raise ValueError("Voided runs require run void information")
+            self._close_test_sessions(
+                cursor, run_id, timing_checkpoint,
+                "completed" if completion_status == "complete" else completion_status,
+            )
             changed = cursor.execute(
                 """
                 UPDATE dbo.IL_RUNS SET completion_status = ?, run_ended_at_utc = ?,
@@ -1332,19 +1400,23 @@ class SqlRepositories:
         assignment_id,
         snapshot,
         high_watermark,
+        lock_sources=False,
     ):
         """Validate legacy or assignment-scoped analysis source evidence."""
+        source_hint = " WITH (HOLDLOCK)" if lock_sources else ""
         if not isinstance(snapshot, Mapping) or not snapshot.get(
             "considered_measurement_ids"
         ):
             source = cursor.execute(
-                "SELECT run_id FROM dbo.IL_MEASUREMENTS WHERE measurement_id = ?",
+                "SELECT run_id FROM dbo.IL_MEASUREMENTS" + source_hint
+                + " WHERE measurement_id = ?",
                 high_watermark,
             ).fetchone()
             if source is None or int(source[0]) != int(context_run_id):
                 raise ValueError("Analysis source measurement does not belong to the run")
             current_max = cursor.execute(
-                "SELECT MAX(measurement_id) FROM dbo.IL_MEASUREMENTS WHERE run_id = ?",
+                "SELECT MAX(measurement_id) FROM dbo.IL_MEASUREMENTS" + source_hint
+                + " WHERE run_id = ?",
                 context_run_id,
             ).fetchone()[0]
             if current_max is None or int(current_max) != int(high_watermark):
@@ -1373,7 +1445,9 @@ class SqlRepositories:
         placeholders = ",".join("?" for _ in included_run_ids)
         run_rows = cursor.execute(
             "SELECT run_id, assignment_id, analysis_status, superseded_by_run_id "
-            "FROM dbo.IL_RUNS WHERE run_id IN (%s)" % placeholders,
+            "FROM dbo.IL_RUNS"
+            + (" WITH (UPDLOCK, HOLDLOCK)" if lock_sources else "")
+            + " WHERE run_id IN (%s) ORDER BY run_id" % placeholders,
             *included_run_ids,
         ).fetchall()
         if len(run_rows) != len(included_run_ids) or any(
@@ -1395,8 +1469,8 @@ class SqlRepositories:
         current_measurement_ids = tuple(
             int(row[0])
             for row in cursor.execute(
-                "SELECT measurement_id FROM dbo.IL_MEASUREMENTS "
-                "WHERE run_id IN (%s) ORDER BY measurement_id" % placeholders,
+                "SELECT measurement_id FROM dbo.IL_MEASUREMENTS" + source_hint
+                + " WHERE run_id IN (%s) ORDER BY measurement_id" % placeholders,
                 *included_run_ids,
             ).fetchall()
         )
@@ -1510,8 +1584,9 @@ class SqlRepositories:
         assignment_id = next(iter(assignment_ids))
         with self._factory.transaction() as cursor:
             self._routing_context(cursor, assignment_id, require_active=True)
+            validated_ids = self._validate_recommendation_sources(cursor, specs)
             for spec in specs:
-                self._append_replacement(cursor, spec)
+                self._append_replacement(cursor, spec, validated_ids)
             for spec in spare_specs:
                 self._append_spare_event(cursor, spec)
             return self._routing_snapshot(cursor, assignment_id)
@@ -1533,7 +1608,41 @@ class SqlRepositories:
             self._routing_context(cursor, assignment_id, lock=True)
             return self._routing_snapshot(cursor, assignment_id)
 
-    def _append_replacement(self, cursor, spec: ReplacementSpec):
+    def _validate_recommendation_sources(self, cursor, specs) -> frozenset[int]:
+        """Validate every linked source before this transaction changes history."""
+        validated = set()
+        for spec in specs:
+            recommendation_id = spec.source_recommendation_id
+            if recommendation_id is None or recommendation_id in validated:
+                continue
+            source = cursor.execute(
+                "SELECT analysis.run_id, run.assignment_id, "
+                "analysis.source_measurement_high_watermark_id, analysis.result_details_json "
+                "FROM dbo.REPLACEMENT_ANALYSIS_RECOMMENDATIONS AS recommendation "
+                "INNER JOIN dbo.REPLACEMENT_ANALYSES AS analysis "
+                "ON analysis.analysis_id = recommendation.analysis_id "
+                "INNER JOIN dbo.IL_RUNS AS run ON run.run_id = analysis.run_id "
+                "WHERE recommendation.recommendation_id = ?",
+                recommendation_id,
+            ).fetchone()
+            if source is None:
+                raise ValueError("Source replacement recommendation does not exist")
+            if int(source[1]) != spec.assignment_id:
+                raise ValueError("Source replacement recommendation belongs to another assignment")
+            try:
+                self._validate_analysis_source_snapshot(
+                    cursor, context_run_id=int(source[0]), assignment_id=spec.assignment_id,
+                    snapshot=_mapping(source[3]).get("source_snapshot", {}),
+                    high_watermark=int(source[2]), lock_sources=True,
+                )
+            except ValueError as error:
+                raise ValueError("Source replacement recommendation is stale: %s" % error) from error
+            validated.add(recommendation_id)
+        return frozenset(validated)
+
+    def _append_replacement(
+        self, cursor, spec: ReplacementSpec, validated_recommendation_ids=frozenset()
+    ):
         context = self._routing_context(cursor, spec.assignment_id, require_active=True)
         channel_map = {
             item.logical_channel: item
@@ -1597,20 +1706,17 @@ class SqlRepositories:
                 raise ValueError(
                     "Source replacement recommendation belongs to another assignment"
                 )
-            try:
-                self._validate_analysis_source_snapshot(
-                    cursor,
-                    context_run_id=int(recommendation[3]),
-                    assignment_id=int(source_assignment[0]),
-                    snapshot=_mapping(recommendation[6]).get(
-                        "source_snapshot", {}
-                    ),
-                    high_watermark=int(recommendation[4]),
-                )
-            except ValueError as error:
-                raise ValueError(
-                    "Source replacement recommendation is stale"
-                ) from error
+            if spec.source_recommendation_id not in validated_recommendation_ids:
+                try:
+                    self._validate_analysis_source_snapshot(
+                        cursor,
+                        context_run_id=int(recommendation[3]),
+                        assignment_id=int(source_assignment[0]),
+                        snapshot=_mapping(recommendation[6]).get("source_snapshot", {}),
+                        high_watermark=int(recommendation[4]), lock_sources=True,
+                    )
+                except ValueError as error:
+                    raise ValueError("Source replacement recommendation is stale: %s" % error) from error
             if (
                 int(recommendation[1]) != int(spec.logical_channel)
                 or int(recommendation[2]) != int(spec.replacement_physical_port)

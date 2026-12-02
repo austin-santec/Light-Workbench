@@ -175,9 +175,75 @@ hard stop at physical port 512 prevents unbounded register writes. It is not
 operator- or administrator-configurable and is never treated as installed
 capacity; reaching it requires engineering review.
 
-There is no automatic fallback between SCPI and CLI. Both methods share the
-measurement, validation, persistence, and replacement-analysis pipeline, but
-only CLI mode opens TCP port 2323 or sends `writereg`.
+There is no automatic fallback between SCPI and CLI extra-port routing. Both
+methods share the measurement, validation, persistence, and replacement-analysis
+pipeline. Extra-port CLI routing and the independent OSX-150 band workflow below
+use TCP port 2323; choosing manual band selection does not change extra routing.
+
+## OSX-150 current and boot-default band
+
+The approved board contract distinguishes a default-only board (`mems.band`
+changes the band used after boot) and a dual-register board (`mems.band` is
+current, `mems.dband` is the boot default). Zero means O band; one means C band.
+`hardware/santec_band.py` permits only `readreg mems.band`, `readreg mems.dband`
+and corresponding `writereg <register> <0|1>` commands. It uses the existing raw
+TCP/2323, CRLF and bounded timeout/size settings. It does not guess a `b0` prefix
+or use physical-port acknowledgement bytes as register values. Strict text
+read parsing accepts a lone 0/1, optionally an echoed command or an explicit
+`<register> = <value>`/`<register>: <value>` line. Physical read-only checks on
+2026-11-30 captured an additional four-byte footer: `03 00 00 04` after a valid
+`0\r\n`, and `03 FB FF 04` after `Error: Invalid register address\r\n`.
+The band client separates this `03 <two status bytes> 04` footer before ASCII
+decoding and completes a read when the footer arrives, including fragmented
+packets. Nonzero status cannot qualify a band or a successful write. The exact
+Invalid register address reply identifies an unsupported register; generic
+invalid values/commands do not. Unknown binary payloads and truncated frames
+remain errors; bytes are not discarded wholesale and a footer alone is never
+interpreted as a band value. Other formats still require qualification.
+
+Detection first reads `mems.dband`. Only an explicit unsupported/unrecognized
+register response permits trying the default-only interpretation of `mems.band`.
+A timeout, generic command error, binary read response, or invalid value does
+not identify an older board. Dual-register detection requires both valid reads.
+All operations obtain the current IP through the connected USB/VISA session,
+hold the manager's exclusive switch lease and adapter routing lock, and execute
+away from the GUI thread. TCP/register failures preserve an otherwise usable
+USB connection; actual USB/VISA transport failures retain existing handling.
+
+After OSX-150 connection, automatic detection runs independently of extra-port
+routing mode. An assigned, readable endpoint produces no readiness popup. An
+IPv4 address ending `.99.10`, an unavailable IP, or failed CLI detection shows
+the actual IP (or Unavailable) and specific error with Recheck IP, Continue
+Without, and Cancel. Recheck performs fresh queries. Continue Without explicitly
+selects manual O/C entry; Cancel leaves the USB connection available and does
+not start testing. OSX-100 retains manual band selection.
+
+Band writes are operator-initiated and blocked during acquisition, reference
+work, leased hardware tools and pending persistence. Current-band writes require
+dual-register capability and readback; the default must remain unchanged.
+Boot-default writes use `mems.dband` on dual boards and `mems.band` on older
+boards, verify the new default and require the current register to stay unchanged.
+Dual-board default changes offer Change Current Band Too as a separate explicit
+write. Older-board writes explain Restart required and recommend the newer board
+version. The application never reboots the device or claims a default-only
+register is current-band readback; the operator confirms boot state before a run.
+
+Every new acquisition/continuation/retest refreshes automatic band evidence.
+The run band remains fixed. A mismatch offers Start New Run, Change Back to Run
+Band, or Cancel. Automatic readback runs check before each pair and before a
+write, including database retries using the same pending UUID. A failed check
+discards the provisional sample, stops with normal cleanup, and offers band
+resolution after the worker thread finishes. Manual and confirmed-boot runs
+cannot electronically detect external changes; their evidence is labeled as
+such. Band changes clear temporary readings, preserve accepted data and session
+references, and never change wavelength mode, channel maps or criteria.
+
+Read-only detection of the connected default-only board succeeded three times
+after the footer/parser fix (boot default 0 / O band). This does not establish
+its currently active band, write behavior, or support on every firmware.
+Dual-register physical responses, band writes, optical settling after changes,
+boot behavior and deployed continuation still require qualification. No new
+settling delay or reference dependency is assumed.
 
 After a supported switch reaches the Connected state, the main window may use
 the serial already present in `DeviceInfo` as the setup's Main board serial and

@@ -5,7 +5,7 @@ import posixpath
 import re
 import shutil
 import tempfile
-from copy import deepcopy
+from copy import copy, deepcopy
 from datetime import date, datetime
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +17,7 @@ from config.app_config import (
     COC_TEMPLATE_48_FILENAME,
     COC_TEMPLATE_FILENAME,
     COC_TEMPLATE_PROFILE_FILENAMES,
+    DEFAULT_PART_LOOKUP_PARENT,
     DEFAULT_PART_LOOKUP_ROOT,
 )
 from domain.limit_profiles import normalize_switch_model, normalize_wavelength_mode
@@ -54,8 +55,8 @@ def template_profile_for(model, wavelength_mode, channel_count):
     normalized_model = normalize_switch_model(model)
     normalized_mode = normalize_wavelength_mode(wavelength_mode)
     count = int(channel_count)
-    if not 1 <= count <= 48:
-        raise ValueError("Front-panel channel count must be between 1 and 48.")
+    if count < 1:
+        raise ValueError("Front-panel channel count must be positive.")
     capacity = 45 if count <= 45 else 48
     if (normalized_model, normalized_mode, capacity) not in COC_TEMPLATE_PROFILE_FILENAMES:
         raise ValueError(
@@ -79,39 +80,98 @@ def normalise_serial(value: str) -> str:
     return serial
 
 
-def find_part_number(main_board_serial, lookup_root=DEFAULT_PART_LOOKUP_ROOT):
-    """Find the part number in the matching SN<serial>_<part> directory."""
+def part_lookup_roots(
+    switch_model: str | None = None,
+    lookup_parent: str | Path = DEFAULT_PART_LOOKUP_PARENT,
+) -> tuple[Path, ...]:
+    """Resolve read-only lookup directories without accessing the filesystem."""
+    model = normalize_switch_model(switch_model)
+    if model and model not in {"OSX-100", "OSX-150"}:
+        raise ValueError("Unsupported part-number lookup model: %s" % model)
+    models = (model,) if model else ("OSX-100", "OSX-150")
+    return tuple(Path(lookup_parent) / item for item in models)
+
+
+def find_unit_folders(
+    main_board_serial: str,
+    lookup_root: str | Path | None = None,
+    *,
+    switch_model: str | None = None,
+    lookup_parent: str | Path = DEFAULT_PART_LOOKUP_PARENT,
+) -> tuple[Path, ...]:
+    """Read directory names only; never create, open, or modify lookup files.
+
+    An explicit root preserves the legacy single-directory API. Otherwise a
+    known model selects its own directory, and an unknown model searches both.
+    Every required directory must be available before a match can be accepted.
+    """
     serial = normalise_serial(main_board_serial)
     if not serial:
         raise ValueError("Enter a Main Board serial number first.")
 
-    root = Path(lookup_root)
-    if not root.is_dir():
-        raise FileNotFoundError(
-            "The part-number lookup folder is not available:\n%s" % root
-        )
-
+    roots = part_lookup_roots(switch_model, lookup_parent)
+    if lookup_root is not None:
+        roots = (Path(lookup_root),)
     prefix = "SN%s_" % serial
-    matches = sorted(
-        directory
-        for directory in root.iterdir()
-        if directory.is_dir()
-        and directory.name.casefold().startswith(prefix.casefold())
-    )
+    matches = []
+    for root in roots:
+        if not root.is_dir():
+            raise FileNotFoundError(
+                "The part-number lookup folder is not available:\n%s\n"
+                "Lookup is incomplete. Restore access and try again."
+                % root
+            )
+        matches.extend(
+            directory
+            for directory in root.iterdir()
+            if directory.name.casefold().startswith(prefix.casefold())
+            and directory.is_dir()
+        )
+    matches.sort()
+    searched = "\n".join(str(root) for root in roots)
     if not matches:
         raise LookupError(
-            "No OSX-150 folder was found for Main Board serial %s." % serial
+            "No matching folder was found for Main Board serial %s in:\n%s"
+            % (serial, searched)
         )
+    expected_model = normalize_switch_model(switch_model)
+    for folder in matches:
+        part_number = folder.name[len(prefix):]
+        if not part_number:
+            raise LookupError("The matching folder does not contain a part number.")
+        folder_model = normalize_switch_model(folder.parent.name)
+        actual_model = normalize_switch_model(part_number)
+        if (
+            actual_model not in {"OSX-100", "OSX-150"}
+            or (expected_model and actual_model != expected_model)
+            or (folder_model in {"OSX-100", "OSX-150"} and actual_model != folder_model)
+        ):
+            raise LookupError(
+                "Part-number model mismatch: %s does not match %s in %s."
+                % (part_number, expected_model or folder_model, folder.parent)
+            )
+    return tuple(matches)
+
+
+def find_part_number(
+    main_board_serial: str,
+    lookup_root: str | Path | None = None,
+    *,
+    switch_model: str | None = None,
+    lookup_parent: str | Path = DEFAULT_PART_LOOKUP_PARENT,
+) -> str:
+    """Return the part number from one unambiguous, read-only folder match."""
+    matches = find_unit_folders(
+        main_board_serial, lookup_root,
+        switch_model=switch_model, lookup_parent=lookup_parent,
+    )
     if len(matches) > 1:
         raise LookupError(
-            "More than one OSX-150 folder was found for Main Board serial %s:\n%s"
-            % (serial, "\n".join(directory.name for directory in matches))
+            "More than one folder was found for Main Board serial %s:\n%s\n"
+            "Confirm the model and part number before continuing."
+            % (normalise_serial(main_board_serial), "\n".join(str(path) for path in matches))
         )
-
-    part_number = matches[0].name[len(prefix):]
-    if not part_number:
-        raise LookupError("The matching folder does not contain a part number.")
-    return part_number
+    return matches[0].name[len("SN%s_" % normalise_serial(main_board_serial)):]
 
 
 def _safe_filename_component(value):
@@ -138,12 +198,15 @@ def _next_output_path(directory, serial, export_timestamp=None, switch_model="OS
     return output_path
 
 
-def measurement_rows(template_capacity=48):
-    """Return the expected logical-channel rows for a template capacity."""
+def measurement_rows(template_capacity=48, channel_count=None):
+    """Return channel rows, extending the 48-row template when needed."""
     if int(template_capacity) == 45:
         return list(range(11, 56))
     if int(template_capacity) == 48:
-        return list(range(11, 56)) + list(range(67, 70))
+        rows = list(range(11, 56)) + list(range(67, 70))
+        if channel_count is not None and int(channel_count) > 48:
+            rows.extend(range(70, 70 + int(channel_count) - 48))
+        return rows
     raise ValueError("COC template capacity must be 45 or 48 channels.")
 
 
@@ -259,6 +322,48 @@ def _trim_report_rows(sheet, channel_count, template_capacity):
     if sheet.max_row > last_row:
         sheet.delete_rows(last_row + 1, sheet.max_row - last_row)
     sheet.print_area = "$B$1:$H$%d" % last_row
+
+
+def _extend_report_rows(sheet, channel_count):
+    """Copy the 48-channel section's middle/end row formatting into new rows."""
+    if channel_count <= 48:
+        return
+
+    # The template merges the return-loss specification over rows 67-69.
+    # Preserve the last row's bottom border at the new endpoint.
+    middle_styles = {column: copy(sheet.cell(68, column)._style) for column in range(2, 8)}
+    final_styles = {column: copy(sheet.cell(69, column)._style) for column in range(2, 8)}
+    middle_dimension = copy(sheet.row_dimensions[68])
+    final_dimension = copy(sheet.row_dimensions[69])
+    merged_spec_columns = tuple(
+        column
+        for column in ("F", "G")
+        if "%s67:%s69" % (column, column) in sheet.merged_cells
+    )
+    for column in merged_spec_columns:
+        sheet.unmerge_cells("%s67:%s69" % (column, column))
+
+    last_row = 69 + channel_count - 48
+    for row in range(69, last_row + 1):
+        is_final = row == last_row
+        styles = final_styles if is_final else middle_styles
+        dimension = copy(final_dimension if is_final else middle_dimension)
+        dimension.index = row
+        sheet.row_dimensions[row] = dimension
+        for column, style in styles.items():
+            sheet.cell(row, column)._style = copy(style)
+        if row > 69:
+            sheet.cell(row, 2).value = row - 21
+            sheet.merge_cells(start_row=row, start_column=2, end_row=row, end_column=3)
+
+    for column in merged_spec_columns:
+        sheet.merge_cells("%s67:%s%d" % (column, column, last_row))
+    # Extra channels can span several pages. Repeat the second-section headings.
+    if sheet["B64"].value == "Channels":
+        sheet.print_title_rows = "63:66"
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    sheet.page_setup.fitToWidth = 1
+    sheet.page_setup.fitToHeight = 0
 
 
 def _restore_template_drawings(template_path, output_path):
@@ -474,8 +579,8 @@ def export_coc(
     if not serial:
         raise ValueError("Enter a Main Board serial number before writing the COC.")
     channel_count = int(front_panel_channel_count)
-    if not 1 <= channel_count <= 48:
-        raise ValueError("Front-panel channel count must be between 1 and 48.")
+    if channel_count < 1:
+        raise ValueError("Front-panel channel count must be positive.")
     expected_profile = template_profile_for(
         switch_model, wavelength_mode, channel_count
     )
@@ -529,13 +634,15 @@ def export_coc(
         sheet["F4"] = export_date or date.today()
         sheet["G4"] = str(tested_by or "").strip()
 
+        _extend_report_rows(sheet, channel_count)
+
         records_by_channel = {
             record.channel: record
             for record in measurements
             if 1 <= record.channel <= channel_count
         }
         for channel, row in enumerate(
-            measurement_rows(expected_profile.capacity), start=1
+            measurement_rows(expected_profile.capacity, channel_count), start=1
         ):
             if channel > channel_count:
                 break
@@ -572,6 +679,7 @@ __all__ = [
     "DEFAULT_PART_LOOKUP_ROOT",
     "export_coc",
     "find_part_number",
+    "find_unit_folders",
     "inspect_coc_template_capacity",
     "inspect_coc_template_profile",
     "measurement_rows",
