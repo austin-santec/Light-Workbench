@@ -34,6 +34,7 @@ class HardwareConnectionManager(QObject):
     operation_finished = pyqtSignal(str, object)
     switch_ip_query_finished = pyqtSignal(str, object, object)
     switch_band_operation_finished = pyqtSignal(str, str, object, object)
+    switch_firmware_query_finished = pyqtSignal(str, object, object)
     measurement_remote_mode_finished = pyqtSignal(object)
 
     def __init__(self, hardware_factory: HardwareFactory, parent=None, support_logger=None):
@@ -176,6 +177,29 @@ class HardwareConnectionManager(QObject):
             return self.invoke(capability, owner_token, "change_band", operation, value)
         finally:
             self._release(capability, owner_token)
+
+    def request_switch_firmware(self, operation_id: str) -> Future:
+        """Collect optional fw information on the hardware executor."""
+        future = self._submit(self._query_switch_firmware)
+
+        def notify(completed):
+            try:
+                result, error = completed.result(), None
+            except Exception as caught:
+                result, error = None, caught
+            self.switch_firmware_query_finished.emit(operation_id, result, error)
+
+        future.add_done_callback(notify)
+        return future
+
+    def _query_switch_firmware(self):
+        token = object()
+        capability = HardwareCapability.OPTICAL_SWITCH
+        self._acquire(capability, token, "Read switch firmware", connect_if_needed=False)
+        try:
+            return self.invoke(capability, token, "get_cli_firmware")
+        finally:
+            self._release(capability, token)
 
     def disconnect_all(self) -> Future:
         return self._disconnect_capabilities(
@@ -582,7 +606,7 @@ class HardwareConnectionManager(QObject):
         except Exception as error:
             # A rejected/unsupported CLI register or TCP failure must not tear
             # down the otherwise usable USB/SCPI connection (manual fallback).
-            if method_name not in {"get_band_state", "change_band", "read_current_band"} or getattr(
+            if method_name not in {"get_band_state", "change_band", "read_current_band", "get_cli_firmware"} or getattr(
                 error, "communication_failure", False
             ):
                 self._mark_failed(capability, device, error)

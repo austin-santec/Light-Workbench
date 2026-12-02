@@ -19,7 +19,9 @@ from hardware.visa_errors import (
 )
 from hardware.santec_cli import SantecCliProfile, SantecCliRouter
 from hardware.santec_band import SantecBandClient
+from hardware.santec_firmware import SantecFirmwareClient
 from domain.switch_band import BandConnectionError, SwitchBandState
+from domain.switch_firmware import SwitchFirmwareInfo
 from hardware.interfaces import LogicalChannelRouteResult
 
 
@@ -253,6 +255,7 @@ class SantecOpticalSwitch:
         trace_callback=None,
         cli_router=None,
         band_client=None,
+        firmware_client=None,
     ):
         self.resource_manager = None
         self.instrument = None
@@ -274,6 +277,7 @@ class SantecOpticalSwitch:
         self._routing_lock = threading.RLock()
         self._cli_router = cli_router
         self._band_client = band_client or SantecBandClient(trace_callback=self._trace)
+        self._firmware_client = firmware_client or SantecFirmwareClient(trace_callback=self._trace)
         if trace_callback is not None:
             self._trace_callbacks.append(trace_callback)
 
@@ -1119,6 +1123,14 @@ class SantecOpticalSwitch:
             if result.permits_provisional_measurement or result.status.value == "unverified":
                 time.sleep(SWITCH_SETTLING_TIME_SECONDS)
             return result
+
+    def get_cli_firmware(self) -> SwitchFirmwareInfo:
+        """Read fw from the connected OSX-150 without altering its settings."""
+        with self._routing_lock:
+            self._require_connection()
+            if self.model != "OSX-150":
+                raise ValueError("CLI firmware queries are available only for OSX-150.")
+            return self._firmware_client.query(self.get_ip_address())
 
     def get_band_state(self) -> SwitchBandState:
         """Read the declared register capabilities without routing a channel."""

@@ -156,6 +156,7 @@ class InMemoryRepositories(MemoryRunSessions):
                 switch_model=model,
                 last_reported_scpi_channel_count=count,
                 firmware_version=spec.firmware_version,
+                cli_firmware=(spec.cli_firmware if spec.cli_firmware is not None else existing.cli_firmware),
             )
             self.switches[existing.switch_id] = updated
             return updated
@@ -166,6 +167,7 @@ class InMemoryRepositories(MemoryRunSessions):
             count,
             spec.firmware_version,
             spec.notes,
+            spec.cli_firmware,
         )
         self.switches[record.switch_id] = record
         return record

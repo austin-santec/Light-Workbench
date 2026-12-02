@@ -21,6 +21,26 @@ domain models. These tests should be fast and hardware-free.
 
 ### Adapter contract tests
 
+OSX-150 CLI firmware checks live in `tests/test_switch_firmware.py`. Fakes cover
+the supplied fw field format, zero/partial versions, date-only builds, complete
+hashes, duplicate/error replies, multiline packet gaps/status footers, OSX-100
+exclusion, fresh IP queries, lease cleanup, reconnect cancellation, setup-bound
+start resumption, nonblocking failure, read-only historical details, preservation
+of known switch metadata and immutable snapshots across main-board pairings.
+The repository contract also exercises nullable/preserved CLI JSON through the
+memory repository and opt-in SQL repository path. Migration integration tests
+check null defaults, JSON constraint and separation from SCPI firmware.
+
+Before deployment, apply migration 0008 to the target database using the normal
+administrator workflow; do not edit migrations 0001-0007. Run SQL checks only on
+the isolated integration database. Capture a real read-only fw reply on each
+supported board/firmware, then manually verify connection/start refresh, unset
+IP/Continue Without and query-failure operation, changing physical Switch serial,
+same-switch/new-main-board pairing, old-run reload after a firmware update and
+read-only Details/Refresh in both themes. Screenshot-based parser tests are not
+physical qualification. The 2026-12-01 capture attempt at the last-known endpoint
+timed out; actual fw collection and packaged deployment remain pending.
+
 OSX-150 band tests in `tests/test_switch_band.py` use fake sockets, manager
 leases, workers and Qt dialogs. Cover both register contracts, exact allowlisted
 commands, echoed/partial replies, unknown/binary/invalid reads, explicit

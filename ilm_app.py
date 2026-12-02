@@ -232,6 +232,7 @@ from ui.unit_notes import UnitNotesDialog
 from ui.operator_session import OperatorSessionDialog
 from ui.switch_band import SwitchBandPanel
 from ui.switch_band_workflow import SwitchBandWorkflowMixin
+from ui.switch_firmware import SwitchFirmwareWorkflowMixin
 from domain.support_events import SupportEventCategory, SupportLogLevel
 from config.app_config import DEFAULT_PATHS
 from domain.measurement_timing import (
@@ -857,7 +858,7 @@ class ShortcutButton(QPushButton):
         self.setAccessibleName(str(title))
 
 
-class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
+class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWindow):
     reference_values_changed = pyqtSignal(float, float)
 
     def __init__(
@@ -966,6 +967,7 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
             support_logger=self.support_logger,
         )
         self._init_band_workflow()
+        self._init_firmware_workflow()
         self.hardware_connection_manager.device_status_changed.connect(
             self._hardware_device_status_changed
         )
@@ -1585,6 +1587,7 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
         self._refresh_void_run_control()
 
         self._refresh_band_controls()
+        self._refresh_firmware_controls()
 
     def _set_run_purpose_editable(self, editable: bool):
         """Keep purpose immutable for loaded history and active runs."""
@@ -1651,6 +1654,7 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
             or self._pending_timing_finish is not None
             or self._pending_timing_start is not None
             or self.switch_band_controller.busy
+            or self.switch_firmware_controller.busy
             or any(
                 self.hardware_connection_manager.snapshot(capability).owner
                 for capability in HardwareCapability
@@ -1951,6 +1955,10 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
         self.unit_notes_action.setEnabled(self.database_workflow is not None)
         self.unit_notes_action.triggered.connect(self.show_unit_notes_lookup)
         tools_menu.addAction(self.unit_notes_action)
+        self.switch_firmware_action = QAction("Switch Firmware...", self)
+        self.switch_firmware_action.triggered.connect(self.show_switch_firmware)
+        self.switch_firmware_action.setEnabled(False)
+        tools_menu.addAction(self.switch_firmware_action)
         self.database_reports_action = QAction("Database Reports...", self)
         self.database_reports_action.setEnabled(self.database_workflow is not None)
         self.database_reports_action.triggered.connect(self.show_database_reports)
@@ -2674,6 +2682,10 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
 
         metadata_box = QGroupBox("Run information")
         metadata_layout = QFormLayout(metadata_box)
+        self.switch_firmware_button = QPushButton("Switch Firmware...")
+        self.switch_firmware_button.clicked.connect(self.show_switch_firmware)
+        self.switch_firmware_button.setEnabled(False)
+        metadata_layout.addRow(self.switch_firmware_button)
         self.metadata_labels = {}
         for key in (
             "Part number",
@@ -6237,6 +6249,8 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
     def start_hardware(self, channels=None, retest=False):
         if not self._band_start_gate(channels, retest):
             return
+        if not self._firmware_start_gate(channels, retest):
+            return
         try:
             return self._start_hardware(channels=channels, retest=retest)
         finally:
@@ -6671,6 +6685,7 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
                         switch_model=self._connected_switch_model(),
                         last_reported_scpi_channel_count=int(physical_count),
                         firmware_version=switch_info.firmware_version or None,
+                        cli_firmware=self._cli_firmware_for_new_run(),
                     ),
                     "installed_by": self._operator_initials(),
                     "initial_channel_map": {
@@ -9605,6 +9620,9 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
         )
         self._save_workspace_splitter_state()
         self._band_workflow_closed = True
+        self._firmware_closed = True
+        self._cancel_pending_firmware_start()
+        self.switch_firmware_controller.reset()
         self.switch_band_controller.reset()
         if self.support_logger is not None:
             self.support_logger.flush(0.5)
@@ -11158,6 +11176,7 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
     def refresh_coc_controls(self):
         """Enable current-run and persisted-unit outputs independently."""
         self._refresh_band_controls()
+        self._refresh_firmware_controls()
         current_readings = bool(self.run_data and self.run_data.measurements)
         history_available = bool(
             self.run_data and self.run_data.measurement_attempts

@@ -13,6 +13,13 @@ without changing the schema or migration history.
 
 ## Milestone 0 - Freeze the database contract
 
+Current extension (2026-12-01): migration 0008 adds nullable
+`SWITCHES.cli_firmware_json` for latest successful OSX-150 fw observations.
+New runs retain their own firmware snapshot in existing hardware JSON.
+No new table or historical import is introduced. Source/repository/UI support
+and fake tests are implemented; applying 0008, isolated SQL verification and
+physical/packaged fw collection remain separate deployment gates.
+
 Current extension (2026-11-10): migration 0007 adds active test sessions and a
 run-timing summary view. Session lifecycle, checkpoints, retry/recovery rules,
 and read-only reporting are implemented in source. Applying the migration,

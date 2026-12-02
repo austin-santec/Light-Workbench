@@ -182,6 +182,10 @@ use TCP port 2323; choosing manual band selection does not change extra routing.
 
 ## OSX-150 current and boot-default band
 
+The bounded text/status transport shared by band and firmware queries is
+`hardware/santec_cli_transport.py`. Fixed commands remain in their adapters;
+physical-port routing keeps its separate existing implementation.
+
 The approved board contract distinguishes a default-only board (`mems.band`
 changes the band used after boot) and a dual-register board (`mems.band` is
 current, `mems.dband` is the boot default). Zero means O band; one means C band.
@@ -244,6 +248,36 @@ its currently active band, write behavior, or support on every firmware.
 Dual-register physical responses, band writes, optical settling after changes,
 boot behavior and deployed continuation still require qualification. No new
 settling delay or reference dependency is assumed.
+
+## OSX-150 CLI firmware information
+
+`hardware/santec_firmware.py` sends only `fw` to an already-connected OSX-150's
+freshly queried IP. The adapter rejects OSX-100 before any IP/CLI query. The
+manager serializes firmware collection with band/routing operations under the
+same exclusive switch lease. Unsupported CLI/TCP failures preserve an otherwise
+usable USB session. No updater, default change or routing command is involved.
+This query is independent of mems.band/dband capability and extra-port method.
+
+The reply parser recognizes Version, Built on, Built by, Hash and FW type. It
+preserves zero versions, full hashes, date-only build dates and original text
+(excluding the binary status footer); it invents no build timezone. Missing
+optional fields are null; missing/ambiguous version, error replies, nonzero
+status, binary payloads or truncated frames are unavailable observations.
+Multiline firmware reads wait through short packet gaps for a footer or peer
+EOF within the existing absolute response deadline. They do not finish at the
+first newline. Band idle-completion behavior remains unchanged.
+
+Connection-time observations are for display. Starting acquisition refreshes
+the observation and binds it to connection identity plus entered main-board
+and physical Switch serial. Workspace clear/load, setup change, reconnect or
+close cancels pending starts and invalidates binding. A failed query does not
+independently block a run or substitute stale firmware into its snapshot.
+Database ownership/snapshots are described in DATABASE_ARCHITECTURE. Version or
+FW type does not infer band capability or change COC/analysis eligibility.
+
+The supplied fw screenshot is the parser fixture basis. A read-only capture
+attempt at the last-known endpoint on 2026-12-01 timed out; real multiline fw
+framing, supported firmware variants and packaged operation remain unverified.
 
 After a supported switch reaches the Connected state, the main window may use
 the serial already present in `DeviceInfo` as the setup's Main board serial and

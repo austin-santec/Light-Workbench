@@ -1397,6 +1397,7 @@ class MainWindowTests(unittest.TestCase):
                 "Get IP...",
                 "Lookup Unit Folder...",
                 "Unit Notes...",
+                "Switch Firmware...",
                 "Database Reports...",
                 "Check Dependencies...",
                 "Red Light Test...",

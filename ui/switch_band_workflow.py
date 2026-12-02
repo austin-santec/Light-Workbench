@@ -33,6 +33,8 @@ class SwitchBandWorkflowMixin:
         self._pending_band_start = None
         self._band_start_fresh = False
         self._band_start_generation += 1
+        if hasattr(self, "switch_firmware_controller"):
+            self._cancel_pending_firmware_start()
 
     def _band_state_changed(self):
         if not self._band_workflow_closed and hasattr(self, "start_hardware_button"):

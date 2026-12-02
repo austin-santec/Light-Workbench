@@ -5,7 +5,10 @@
 Status: implemented through assignment-scoped iterative replacement analysis,
 permanent run voiding, persistent analysis history, and read-only database
 reporting. The current schema includes forward-only migrations through
-`0007_run_test_sessions.sql`. Migration 0007 adds durable active-test sessions
+`0008_switch_cli_firmware.sql`. Migration 0008 adds nullable CLI firmware JSON
+on the physical switch record; applying and verifying it is a separate deployment
+step. It leaves existing rows null and fabricates no historical observations.
+Migration 0007 adds durable active-test sessions
 and `vw_RunTimingSummary`; source implementation is present, but applying it
 and verifying it against a target SQL Server is a separate deployment step.
 
@@ -257,7 +260,8 @@ One record per physical optical switch.
 | `switch_id` | `BIGINT IDENTITY(1,1)` | Primary key |
 | `switch_serial` | `NVARCHAR(100)` | Unique switch serial |
 | `switch_model` | `NVARCHAR(30)` | OSX-100, OSX-150, or another supported model |
-| `firmware_version` | `NVARCHAR(50) NULL` | Detected switch firmware |
+| `firmware_version` | `NVARCHAR(50) NULL` | SCPI identity firmware; separate from CLI fw information |
+| `cli_firmware_json` | `NVARCHAR(MAX) NULL` | Latest successful OSX-150 fw observation saved at new-run creation |
 | `last_reported_scpi_channel_count` | `INT` | Latest SCPI/configuration count; diagnostic routing information, not physical capacity |
 | `notes` | `NVARCHAR(MAX) NULL` | Switch notes |
 | `created_at_utc` | `DATETIME2(3)` | Creation time |
@@ -266,6 +270,21 @@ One record per physical optical switch.
 Rules:
 
 - `switch_serial` is unique.
+- `cli_firmware_json` is nullable and checked with `ISJSON`. Its fields are
+  `version`, `build_date` (date only), `built_by`, `build_hash`, `firmware_type`,
+  `queried_at_utc`, `source_command` (`fw`), and `raw_text`. Version is text and
+  `00.00.00` is valid. Missing optional details remain null. A failed/omitted
+  observation preserves the last successful value; it never overwrites notes
+  or replaces the SCPI firmware field. No observation is attached to UNITS.
+- Firmware is keyed by the entered, confirmed physical Switch serial and stable
+  `switch_id`, not by the SCPI main-board ID or IP. Collection is refreshed before
+  new-run creation and bound to that connection and setup. Moving a physical
+  switch to another main board retains its switch record and firmware.
+- `IL_RUNS.measurement_hardware_json.switch.cli_firmware` contains that run's
+  fresh observation, with `cli_firmware_status` available/unavailable/not_applicable.
+  Failed collection leaves the run value null even if SWITCHES has an older known
+  value. Existing run snapshots are not rewritten when switch firmware changes.
+  Details/Refresh actions are read-only and do not write historical switch rows.
 - `last_reported_scpi_channel_count` is greater than zero.
 - `notes` follows the same preservation rule as `UNITS.notes`: identity
   refresh never overwrites existing notes, and `update_switch_notes` performs

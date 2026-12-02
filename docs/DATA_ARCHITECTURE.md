@@ -23,6 +23,13 @@ represents one switch test of that unit.
 
 ### Run-level data
 
+Physical-switch CLI firmware belongs to `SWITCHES.cli_firmware_json`, independent
+of main-board assignments. Each new run also retains an immutable observed
+firmware snapshot in its existing hardware JSON. Failed collection preserves
+the switch's last known observation but records firmware unavailable for that
+run, never stale data presented as a fresh read. Historical views use the run
+snapshot rather than the current switch value. See DATABASE_ARCHITECTURE.
+
 - Run number
 - Switch serial
 - Operating band

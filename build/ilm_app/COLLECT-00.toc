@@ -446,6 +446,10 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\infrastructure\\database\\sql_migrations\\0007_run_test_sessions.sql',
    'DATA'),
+  ('infrastructure\\database\\sql_migrations\\0008_switch_cli_firmware.sql',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\infrastructure\\database\\sql_migrations\\0008_switch_cli_firmware.sql',
+   'DATA'),
   ('libcrypto-3.dll',
    'C:\\Users\\Austin\\AppData\\Local\\Programs\\Python\\Python311-32\\DLLs\\libcrypto-3.dll',
    'BINARY'),

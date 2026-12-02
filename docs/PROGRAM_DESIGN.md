@@ -28,6 +28,16 @@ run never writes hardware. Run band is immutable across stop/continue/retest;
 changing band requires a separate run or restoring the original device band.
 Band metadata uses the existing hardware snapshot; no new table is needed.
 
+OSX-150 CLI firmware information uses `domain/switch_firmware.py`,
+`application/switch_firmware.py` and `ui/switch_firmware.py`. The read-only
+Tools/Run information Switch Firmware dialog distinguishes a current connection
+observation from the loaded run's historical snapshot and labels SCPI identity
+firmware separately. Its Refresh never saves to the database. Optional fw reads
+are serialized by the hardware manager and nonblocking for testing on failure;
+fresh observations are saved by new-run switch identity resolution. Generation
+and setup binding prevent late results from starting another unit or updating a
+historical switch. No credentials or Admin Mode are involved in reading firmware.
+
 The desktop composition and main window remain centered in `ilm_app.py`, with
 supporting application, domain, hardware, infrastructure, and UI packages.
 Root-level modules retained for older imports are compatibility surfaces, not
