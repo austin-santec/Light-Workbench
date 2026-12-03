@@ -234,17 +234,24 @@ class OP815CleanupTests(unittest.TestCase):
         self.assertAlmostEqual(completed[0]["sample_spread_db"], 0.4)
 
     def test_normal_measurement_tolerates_vendor_index_convention(self):
+        for indices, count in (((0, 1), 2), ((1, 2), 2), ((3, 5), 7)):
+            for diagnostic in (False, True):
+                with self.subTest(indices=indices, count=count, diagnostic=diagnostic):
+                    self._assert_vendor_index_convention(indices, count, diagnostic)
+
+    def _assert_vendor_index_convention(self, indices, count_value, diagnostic):
         driver = OP815.__new__(OP815)
         state = {"wavelength": 1310}
-        driver._trace_callback = None
+        events = []
+        driver._trace_callback = events.append
         driver._trace_context = {}
         driver._trace_metadata = {}
-        driver._diagnostic_verification_enabled = False
+        driver._diagnostic_verification_enabled = diagnostic
 
         def get_wavelength(wavelength, index, count):
             wavelength._obj.value = state["wavelength"]
-            index._obj.value = 1 if state["wavelength"] == 1310 else 2
-            count._obj.value = 2
+            index._obj.value = indices[0] if state["wavelength"] == 1310 else indices[1]
+            count._obj.value = count_value
             return 1
 
         driver.get_wavelength = get_wavelength
@@ -260,6 +267,32 @@ class OP815CleanupTests(unittest.TestCase):
             measurements = driver.measure_both_wavelengths()
 
         self.assertEqual(measurements, {1310: -0.94, 1550: -0.50})
+        self.assertFalse(
+            any(event["event"] == "wavelength_metadata_warning" for event in events)
+        )
+        readbacks = [event for event in events if event["event"] == "get_wavelength"]
+        self.assertEqual({event["wavelength_index"] for event in readbacks}, set(indices))
+        self.assertTrue(
+            all(event["wavelength_count"] == count_value for event in readbacks)
+        )
+        verification = [
+            event for event in events if event["event"] == "verified_before_read"
+        ]
+        if diagnostic:
+            self.assertTrue(verification)
+            self.assertTrue(all(event["status"] == "success" for event in verification))
+
+    def test_metadata_warning_does_not_invent_an_upper_index_bound(self):
+        driver = OP815.__new__(OP815)
+        for index in (0, 1, 3, 5, 7, 8):
+            with self.subTest(index=index):
+                self.assertIsNone(driver._wavelength_metadata_warning(1310, index, 7))
+        for index, count in ((-1, 7), (3, 0), (3, -1)):
+            with self.subTest(index=index, count=count):
+                self.assertIn(
+                    "unavailable or invalid",
+                    driver._wavelength_metadata_warning(1310, index, count),
+                )
 
     def test_normal_measurement_still_rejects_actual_wavelength_mismatch(self):
         driver = OP815.__new__(OP815)
@@ -289,7 +322,7 @@ class OP815CleanupTests(unittest.TestCase):
 
         self.assertEqual(read_calls, [])
 
-    def test_diagnostic_trace_reports_index_discrepancy_as_warning(self):
+    def test_diagnostic_trace_reports_unavailable_metadata_without_blocking_power(self):
         driver = OP815.__new__(OP815)
         events = []
         driver._trace_callback = events.append
@@ -298,8 +331,8 @@ class OP815CleanupTests(unittest.TestCase):
         driver._diagnostic_verification_enabled = True
         driver.get_wavelength = lambda wavelength, index, count: (
             setattr(wavelength._obj, "value", 1310),
-            setattr(index._obj, "value", 1),
-            setattr(count._obj, "value", 2),
+            setattr(index._obj, "value", -1),
+            setattr(count._obj, "value", 0),
             1,
         )[-1]
         driver.set_wavelength = lambda _wavelength: 1
@@ -321,7 +354,7 @@ class OP815CleanupTests(unittest.TestCase):
         ]
         self.assertEqual(len(verification), 1)
         self.assertEqual(verification[0]["status"], "warning")
-        self.assertIn("index 1 of 2", verification[0]["details"])
+        self.assertIn("index -1 of 0", verification[0]["details"])
         metadata_warnings = [
             event
             for event in events

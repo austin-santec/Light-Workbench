@@ -43,6 +43,7 @@ from domain.unit_notes import (
     normalise_notes,
     notes_match,
 )
+from domain.replacements import REPLACEMENT_ANALYSIS_RULES_VERSION
 from infrastructure.database.connection import DatabaseConnectionFactory
 from infrastructure.database.run_sessions import SqlRunSessions
 
@@ -1633,6 +1634,10 @@ class SqlRepositories(SqlRunSessions):
             if int(source[1]) != spec.assignment_id:
                 raise ValueError("Source replacement recommendation belongs to another assignment")
             try:
+                if _mapping(source[3]).get("source_snapshot", {}).get(
+                    "analysis_rules_version"
+                ) != REPLACEMENT_ANALYSIS_RULES_VERSION:
+                    raise ValueError("Analysis rules changed; calculate a new analysis")
                 self._validate_analysis_source_snapshot(
                     cursor, context_run_id=int(source[0]), assignment_id=spec.assignment_id,
                     snapshot=_mapping(source[3]).get("source_snapshot", {}),
@@ -1711,6 +1716,10 @@ class SqlRepositories(SqlRunSessions):
                 )
             if spec.source_recommendation_id not in validated_recommendation_ids:
                 try:
+                    if _mapping(recommendation[6]).get("source_snapshot", {}).get(
+                        "analysis_rules_version"
+                    ) != REPLACEMENT_ANALYSIS_RULES_VERSION:
+                        raise ValueError("Analysis rules changed; calculate a new analysis")
                     self._validate_analysis_source_snapshot(
                         cursor,
                         context_run_id=int(recommendation[3]),

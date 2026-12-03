@@ -125,6 +125,14 @@ class DeviceIdentifiable(Protocol):
         """Return transient identity and connection state."""
 
 
+@runtime_checkable
+class ConnectionVerifiable(Protocol):
+    """Optional fresh, read-only check of an already open hardware session."""
+
+    def verify_connection(self) -> DeviceInfo:
+        """Communicate with hardware and return its current identity."""
+
+
 class ChannelRouter(OpticalSwitch, Protocol):
     """Alias for code that wants to emphasize routing rather than switching."""
 

@@ -54,6 +54,27 @@ avoids the backend failure seen with broad, all-interface VISA enumeration.
 Automatic success updates only the last-known setting; it never overwrites the
 operator's manual address.
 
+Explicit Connect actions verify existing sessions on the hardware manager's
+owner thread. The Santec switch refreshes `*IDN?` and `CFG:SWT:END?` using the
+selected termination, without routing. The ILM adapter enumerates current USB
+serials and calls the existing `GetWavelength` wrapper on its initialized
+session; it does not acquire power or change source, wavelength, or remote mode.
+A failed check closes the stale session before normal rediscovery. An adapter
+without the optional `ConnectionVerifiable` capability is reconnected rather
+than trusted from cached identity. Ordinary workflow lease acquisition retains
+its persistent-session behavior and does not perform these additional probes.
+Ambiguous automatic switch candidates require the existing manual VISA-address
+setting or removal of the other devices; multiple ILMs require only the intended
+ILM to remain connected, instead of opening a console selection prompt.
+
+The manager publishes a confirmed identity before its normal connected-status
+event, allowing the UI to unload a different unit before autofill. A failed
+rediscovery leaves hardware unavailable and keeps historical data for review.
+Verification is rejected while any hardware workflow owns a lease. Physical
+unplug/swap behavior, USB enumeration on an initialized OP815 session, and
+packaged workstation operation still require manual qualification; fake tests
+do not establish those device/driver behaviors.
+
 The product ID only identifies a discovery candidate. For each candidate, the
 adapter opens a fresh session and probes only `*IDN?`
 with LF, then CRLF if needed. A supported identity selects the session ending.
@@ -382,10 +403,12 @@ diagnostic path now inserts a final GetWavelength immediately after source
 settling and immediately before ReadPower. That verification records a
 `verified_before_read` trace event with the requested/reported OPM wavelength,
 source state, and result. An OPM mismatch or unsupported OPM wavelength
-blocks ReadPower and therefore creates no diagnostic history row. If the
-reported OPM wavelength is correct but the DLL's index/count convention differs from
-the assumed zero-based mapping, the trace records a warning with the raw
-values instead of treating the sample as a wrong-wavelength measurement.
+blocks ReadPower and therefore creates no diagnostic history row. The DLL's
+index is not compared with the position in the application's wavelength pair:
+reported indexes 3/7 for 1310 nm and 5/7 for 1550 nm do not generate warnings.
+The raw index/count remain in the trace. Only a negative index or nonpositive
+count produces an unavailable/invalid-metadata warning; neither zero-based nor
+one-based indexing, nor an upper index bound, is assumed without vendor evidence.
 Normal production runs use the same OPM-setting safety check but do not
 fail solely on an index/count convention difference. The production
 wavelength order and settling constants are unchanged.

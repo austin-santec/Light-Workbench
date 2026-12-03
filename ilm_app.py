@@ -120,6 +120,7 @@ from domain.models import (
     ChannelMode,
     ConnectionState,
     DeviceCategory,
+    DeviceInfo,
     MeasurementPersistenceAcknowledgement,
     PendingMeasurementToken,
     ProvisionalMeasurement,
@@ -878,6 +879,9 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
         self.operator_session = operator_session
         self.support_logger = support_logger or get_support_logging_service()
         self.current_run_workflow = None
+        self._hardware_connection_operation_active = False
+        self._hardware_identity_mismatch = False
+        self._connection_change_message = ""
         self._post_run_recommendation_prompt_workflow_id = None
         self._post_run_recommendation_prompted = False
         self._last_run_status_key = None
@@ -970,6 +974,9 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
         self._init_firmware_workflow()
         self.hardware_connection_manager.device_status_changed.connect(
             self._hardware_device_status_changed
+        )
+        self.hardware_connection_manager.connection_verified.connect(
+            self._hardware_connection_verified
         )
         self.hardware_connection_manager.snapshot_changed.connect(
             self._hardware_connection_snapshot_changed
@@ -1243,7 +1250,7 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
             required_measurement_categories.add(DeviceCategory.LASER_SOURCE)
         if (
             category in required_measurement_categories
-            and device_info.state == ConnectionState.DISCONNECTED
+            and device_info.state in {ConnectionState.DISCONNECTED, ConnectionState.ERROR}
             and previous_state in {ConnectionState.CONNECTED, ConnectionState.IN_USE}
         ):
             self.invalidate_reference(
@@ -1259,6 +1266,91 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
     def _handle_connected_measurement_capability(self, device_info):
         """Retained as a compatibility seam; hardware identity is not mode detection."""
         return None
+
+    def _hardware_connection_verified(
+        self, previous: DeviceInfo, current: DeviceInfo
+    ) -> None:
+        """Unload another unit before the manager publishes fresh autofill data."""
+        if self._band_workflow_closed:
+            return
+        if current.category in {DeviceCategory.POWER_METER, DeviceCategory.LASER_SOURCE}:
+            if previous.serial_number and (
+                previous.serial_number != current.serial_number
+                or previous.model != current.model
+            ):
+                self.invalidate_reference(
+                    "Reference invalidated because measurement hardware changed.",
+                    clear_all=True,
+                )
+            return
+        if current.category != DeviceCategory.OPTICAL_SWITCH:
+            return
+        serial = self.coc_exporter.normalise_serial(current.serial_number)
+        model = normalize_switch_model(current.model)
+        if not serial or model not in ("OSX-100", "OSX-150"):
+            return
+
+        # These observations and deferred starts belong to the previous check,
+        # even if the same board has rebooted and retained its USB address.
+        self._cancel_pending_band_start()
+        self.switch_band_controller.reset()
+        self.switch_firmware_controller.reset()
+        self._band_connection_key = None
+        self._firmware_connection_key = None
+        self._switch_ip_query_operation_id = ""
+
+        identities = []
+        if previous.serial_number:
+            identities.append((previous.serial_number, previous.model))
+        if self._connected_switch_serial:
+            identities.append((
+                self._connected_switch_serial, self._connected_switch_lookup_model
+            ))
+        if self.run_data is not None:
+            metadata = self.run_data.metadata
+            identities.append((
+                metadata.get("Main board serial", ""),
+                metadata.get("Part number", ""),
+            ))
+        identities.append((
+            self.hardware_main_board_serial.text(),
+            self.hardware_part_number.currentText(),
+        ))
+        changed_from = None
+        for old_serial, old_model in identities:
+            old_serial = self.coc_exporter.normalise_serial(old_serial)
+            old_model = normalize_switch_model(old_model)
+            if old_serial and (
+                old_serial.casefold() != serial.casefold()
+                or old_model in ("OSX-100", "OSX-150") and old_model != model
+            ):
+                changed_from = old_serial
+                break
+        self._hardware_identity_mismatch = False
+        if changed_from is not None:
+            if not self.clear_workspace(confirm=False):
+                self._hardware_identity_mismatch = True
+                self.statusBar().showMessage(
+                    "Finish the pending save, then use Connect Hardware again "
+                    "to load the new unit."
+                )
+                return
+            self._connected_switch_serial = ""
+            self._connected_switch_lookup_model = ""
+            self._connection_change_message = (
+                "Connected unit changed from %s to %s. Previous workspace cleared."
+                % (changed_from, serial)
+            )
+            self.statusBar().showMessage(self._connection_change_message, 10000)
+            self._record_support(
+                SupportEventCategory.WORKFLOW, "workspace.unit_changed",
+                unit_serial=serial, model=model, status="cleared",
+                details=self._connection_change_message,
+            )
+        if self.run_data is None and not self.hardware_main_board_serial.text().strip():
+            # Explicit verification can refill a manually cleared workspace even
+            # when the same connection is retained. Ordinary lease events cannot.
+            self._device_connection_states[current.category] = ConnectionState.CONNECTING
 
     def _handle_connected_switch_metadata(self, device_info):
         """Autofill setup metadata once for each real switch connection."""
@@ -1538,6 +1630,8 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
         run_available = (
             self.hardware_connection_manager.run_ready
             and not self.hardware_run_active
+            and not self._hardware_connection_operation_active
+            and not self._hardware_identity_mismatch
         )
         self.start_hardware_button.setEnabled(run_available)
         self.start_hardware_button.setToolTip(
@@ -1549,6 +1643,7 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
             self.hardware_connection_manager.measurement_ready
             and not self.hardware_run_active
             and self.reference_thread is None
+            and not self._hardware_connection_operation_active
         )
         self.calculate_reference_button.setEnabled(reference_available)
         self.calculate_reference_button.setToolTip(
@@ -1580,6 +1675,7 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
         if hasattr(self, "clear_workspace_action"):
             self.clear_workspace_action.setEnabled(
                 not self.hardware_run_active
+                and not self._hardware_connection_operation_active
                 and self.reference_thread is None
                 and not self._database_write_request_in_flight
                 and self.database_pending_measurement is None
@@ -1647,6 +1743,7 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
     def _operator_session_busy(self) -> bool:
         return bool(
             self.hardware_run_active
+            or self._hardware_connection_operation_active
             or self.reference_controller.thread is not None
             or self.reference_controller.worker is not None
             or self._database_write_request_in_flight
@@ -1790,8 +1887,12 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
         self._set_run_purpose_editable(editable)
 
     def _hardware_connection_operation_finished(self, operation_name, results):
+        if self._band_workflow_closed:
+            return
+        self._hardware_connection_operation_active = False
         if hasattr(self, "connect_hardware_button"):
             self.connect_hardware_button.setEnabled(True)
+        self.set_open_csv_available(not self.hardware_run_active)
         failures = [
             "%s: %s" % (self._hardware_capability_label(capability), message)
             for capability, message in results.items()
@@ -1805,8 +1906,19 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
                 + "\n\n".join(failures),
             )
         else:
-            self.statusBar().showMessage("%s completed." % operation_name, 5000)
+            self.statusBar().showMessage(
+                self._connection_change_message or "%s completed." % operation_name, 10000
+            )
+        self._connection_change_message = ""
         self._update_hardware_readiness_controls()
+        if (
+            operation_name.startswith("Connect")
+            and HardwareCapability.OPTICAL_SWITCH in results
+            and not results[HardwareCapability.OPTICAL_SWITCH]
+            and self._band_connected()
+        ):
+            QTimer.singleShot(0, self.refresh_switch_band)
+            QTimer.singleShot(0, self.refresh_switch_firmware)
 
     @staticmethod
     def _hardware_capability_label(capability):
@@ -1817,14 +1929,20 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
         }.get(capability, str(capability))
 
     def _start_hardware_connection_operation(self, operation):
-        if self.hardware_run_active:
+        if self._operator_session_busy():
             QMessageBox.warning(
                 self,
-                "Hardware run active",
-                "Stop the current hardware run before changing connections.",
+                "Workspace is busy",
+                "Finish the active acquisition, reference calculation, hardware "
+                "tool, or pending save before changing connections.",
             )
             return
+        self._hardware_connection_operation_active = True
+        self._connection_change_message = ""
+        self._cancel_pending_band_start()
         self.connect_hardware_button.setEnabled(False)
+        self.set_open_csv_available(False)
+        self._update_hardware_readiness_controls()
         operation()
 
     def _create_switch_adapter(self):
@@ -4794,6 +4912,8 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
 
     def load_comparison_run(self, _index):
         """Load or clear the read-only comparison run selected by the user."""
+        if self._hardware_connection_operation_active:
+            return
         selected_path = self.comparison_run_combo.currentData()
         if not selected_path:
             self.comparison_run_data = None
@@ -4962,6 +5082,9 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
 
     def load_selected_unit_run(self):
         """Load a numbered run for the unit identified in setup fields."""
+        if self._hardware_connection_operation_active:
+            self.statusBar().showMessage("Wait for hardware connection verification to finish.")
+            return
         if self.hardware_run_active:
             self.statusBar().showMessage("Stop the active hardware run first.")
             return
@@ -5021,6 +5144,9 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
         self.load_path(csv_path)
 
     def load_path(self, path: Path):
+        if self._hardware_connection_operation_active:
+            self.statusBar().showMessage("Wait for hardware connection verification to finish.")
+            return
         self._cancel_pending_band_start()
         try:
             run_data = self.run_repository.load_csv(path)
@@ -6247,6 +6373,11 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
         return True
 
     def start_hardware(self, channels=None, retest=False):
+        if self._hardware_connection_operation_active or self._hardware_identity_mismatch:
+            self.statusBar().showMessage(
+                "Verify the hardware connection before starting this run."
+            )
+            return
         if not self._band_start_gate(channels, retest):
             return
         if not self._firmware_start_gate(channels, retest):
@@ -9533,8 +9664,11 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
         self.hardware_pending_token = token
 
     def set_open_csv_available(self, available):
-        available = available and self._pending_timing_finish is None
         """Keep CSV loading disabled while a hardware run owns the UI."""
+        available = (
+            available and self._pending_timing_finish is None
+            and not self._hardware_connection_operation_active
+        )
         self.open_csv_button.setEnabled(available)
         self.open_csv_action.setEnabled(available)
         self.load_run_button.setEnabled(available)
@@ -10018,7 +10152,7 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
 
         if self.replacement_analysis_stale:
             self.replacement_summary_label.setText(
-                "Saved analysis is stale because newer accepted measurements exist. "
+                "Saved analysis is stale because source data or analysis rules changed. "
                 "Run Analyze Replacements again to create a current snapshot."
             )
             return
@@ -10051,12 +10185,16 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
                 % int(result.get("valid_effective_channel_count", 0)),
                 "Verified replacements: %d" % verified,
                 "Replacements awaiting retest: %d" % awaiting,
-                "Remaining measured extras: %d"
+                "Unused physical ports (projected): %d"
                 % len(result.get("remaining_extras", ())),
             ]
             if result.get("review_issues"):
                 summary_lines.append(
                     "Review: " + "; ".join(result.get("review_issues", ()))
+                )
+            if result.get("low_loss_warnings"):
+                summary_lines.append(
+                    "Advisory: " + "; ".join(result["low_loss_warnings"])
                 )
             self.replacement_summary_label.setText("\n".join(summary_lines))
             # Continue below so recommendation details remain visible.
@@ -11066,7 +11204,7 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
             ("Missing channels", ", ".join(str(value) for value in result.get("missing_channels", ())) or "None"),
             ("Verified replacements", verified_count),
             ("Replacements awaiting retest", awaiting_count),
-            ("Remaining measured extras", len(result.get("remaining_extras", ()))),
+            ("Unused physical ports (projected)", len(result.get("remaining_extras", ()))),
             ("Required recommendations", required_count),
             ("Optional recommendations", optional_count),
             ("Optimization", str(status).replace("_", " ").title()),
@@ -11075,6 +11213,10 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
         )
         for label, value in summary_values:
             summary_layout.addRow(label + ":", QLabel(str(value)))
+        if result.get("low_loss_warnings"):
+            advisory = QLabel("; ".join(result["low_loss_warnings"]))
+            advisory.setWordWrap(True)
+            summary_layout.addRow("Low-loss advisory (nonblocking):", advisory)
         layout.addWidget(summary)
 
         recommendations = QGroupBox("Recommendations")
@@ -11112,6 +11254,38 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
         recommendation_table.horizontalHeader().setStretchLastSection(True)
         recommendation_layout.addWidget(recommendation_table)
         layout.addWidget(recommendations)
+
+        unused_rows = tuple(result.get("unused_physical_ports", ()))
+        unused_box = QGroupBox("Unused physical ports after recommended replacements")
+        unused_layout = QVBoxLayout(unused_box)
+        unused_layout.addWidget(QLabel(
+            "Projected changes require replacement recording and verification retesting. "
+            "Unused ports are not automatically designated as spares."
+        ))
+        unused_table = QTableWidget(len(unused_rows), 5)
+        unused_table.setObjectName("analysis_unused_physical_ports")
+        unused_table.setHorizontalHeaderLabels(
+            ["Physical port", "State", "IL (wavelength 1 / 2)", "Classification", "Source run"]
+        )
+        unused_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        for row, item in enumerate(unused_rows):
+            measurement = item.get("measurement") or {}
+            loss_text = (
+                "%.4f / %.4f" % (
+                    measurement["wavelength_1_il_db"], measurement["wavelength_2_il_db"]
+                ) if measurement else "Not measured"
+            )
+            values = (
+                item["physical_port"], item["state"].replace("_", " ").title(),
+                loss_text, item["classification"].replace("_", " ").title(),
+                measurement.get("run_number", "-"),
+            )
+            for column, value in enumerate(values):
+                unused_table.setItem(row, column, QTableWidgetItem(str(value)))
+        unused_table.resizeColumnsToContents()
+        unused_table.horizontalHeader().setStretchLastSection(True)
+        unused_layout.addWidget(unused_table)
+        layout.addWidget(unused_box)
 
         verification = QGroupBox("Replacement verification")
         verification_layout = QVBoxLayout(verification)

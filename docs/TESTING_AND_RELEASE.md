@@ -21,6 +21,47 @@ domain models. These tests should be fast and hardware-free.
 
 ### Adapter contract tests
 
+Low-loss replacement recovery uses `tests/test_effective_replacement_analysis.py`,
+`tests/test_low_loss_recovery.py`, and the replacement-analysis/batch suites.
+Synthetic 36-front/37-physical data must recommend 37 for failing logical 26
+despite a 0.3004 dB candidate wavelength, retain displaced 26 as failing unused
+inventory, preserve append-only analysis history and links, and require a real
+post-recording logical retest before COC eligibility. Check zero IL, mixed
+low/failing wavelengths, invalid/newest evidence without favorable fallback,
+assignment isolation, restart/reload, advisory display and spare ranking.
+Unversioned snapshots must be stale and rejected before direct/batch SQL writes;
+use a DB-API fake for SQL orchestration and the isolated integration database
+for real integration tests. Read-only inspection of a production run is not an
+integration test and must never save a new analysis or replacement. Manual
+recording/retest and packaged UI checks remain separate release gates.
+
+OP815 wavelength checks in `tests/test_op815_driver.py` cover both normal and
+diagnostic reads with zero-based, one-based and observed 3/5-of-7 metadata.
+Matching wavelengths must not emit index-mapping warnings, and raw index/count
+must remain logged. Unavailable metadata stays nonblocking; actual wavelength
+mismatch still blocks ReadPower, including a mismatch at the final pre-read
+check. Rebuild and confirm the warning is absent on the real ILM before calling
+the packaged behavior verified. No vendor-specific index table is inferred.
+
+Explicit connection refresh is covered in `tests/test_connection_refresh.py`
+using fake VISA/DLL calls, a real manager executor and offscreen Qt signals.
+Check fresh same-unit probes, changed identity at the same USB address, stale
+session cleanup/rediscovery, unavailable hardware, ambiguity and lease guards.
+UI coverage includes loaded-history mismatch, same-unit retention, automatic
+clear/autofill order, operator/station retention, meter reference invalidation,
+late lookup/band/firmware replies, refilling a cleared workspace and pending-save
+guards. No acquisition, routing, band writes or database writes belong in a
+connection-verification test.
+
+Before deployment, manually connect unit A, load/measure its data, unplug it
+without software disconnect, attach unit B and click Connect Hardware. Confirm
+the old run/table/comparison/analysis/setup disappear, B's identity and part lookup
+appear, physical switch serial is blank, and user/station remain. Repeat for
+OSX-100/150, individual Connect Optical Switch, same-unit reconnect, no device,
+meter replacement and multiple devices. Confirm switch-only reference retention
+and meter-loss invalidation. Exercise busy/pending-save guards and both themes;
+do not treat the hardware-free suite as physical USB/VISA or packaged validation.
+
 OSX-150 CLI firmware checks live in `tests/test_switch_firmware.py`. Fakes cover
 the supplied fw field format, zero/partial versions, date-only builds, complete
 hashes, duplicate/error replies, multiline packet gaps/status footers, OSX-100

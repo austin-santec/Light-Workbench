@@ -242,6 +242,15 @@ It is kept independent of Qt, hardware adapters, and CSV/JSON file formats.
 Replacement events document changes performed outside Light Workbench; this
 workflow deliberately does not use `CLOSe?` or send mapping commands.
 
+Replacement analysis treats finite, nonnegative low-loss measurements as valid.
+The configured too-good limit produces an advisory, not a candidate exclusion,
+review-required result or invalid verification retest. Formal failure and
+optimization limits retain their existing meaning. The result dialog separately
+shows projected/recorded unused physical ports with their measured classification;
+a displaced failing port remains visible and is not described as a passing spare.
+Only explicitly recorded replacements change assignment routing, and matching
+post-replacement retests are still required for a verified pass and COC.
+
 Database hardware identity transitions are handled by the assignment workflow.
 The same active unit/switch pair is reused. A different pairing is confirmed
 once at Start Run, then one database transaction closes every affected active
@@ -529,6 +538,28 @@ deleting persisted data. It deliberately retains hardware-manager connections,
 database-health state, wavelength mode, settings, the current user/station,
 and the session-scoped reference bank. The action is unavailable while acquisition, reference
 calculation, or measurement persistence is active.
+
+Connect Hardware and its individual Connect actions now verify actual hardware
+instead of accepting a cached device object. A confirmed switch model/main-board
+serial change, including a mismatch with loaded run identity, automatically uses
+the same workspace unload without a confirmation prompt, then autofills the new
+main-board serial and starts its model-specific, read-only part-number lookup.
+The operator-entered physical switch serial is cleared, never inferred from the
+main-board identity. Same-unit verification retains loaded run data; failed
+discovery retains history but leaves the connection unavailable. No database
+run, assignment, measurement or replacement record is created or rewritten by
+this operation. Changing only an internal switch under the same main board is
+not detectable from this identity check.
+
+User/station, settings, wavelength mode, unaffected device sessions and valid
+meter references survive a switch-only swap. Confirmed meter/source replacement
+or connection loss invalidates references. Verification is blocked during active
+work or pending saves; Start Run and run loading are blocked while it is in
+flight. Connection-bound band/firmware observations and deferred starts are
+invalidated on a fresh switch verification, and old part-number results cannot
+repopulate a changed workspace. A matching in-flight part lookup is retained for
+the same unit. Database run loads remain synchronous; no asynchronous database
+load cache is introduced here.
 
 The Power Measurement Diagnostics dialog places its in-memory variation
 analysis beside the history table in a resizable splitter. The panel is

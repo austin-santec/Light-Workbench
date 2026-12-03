@@ -11,9 +11,10 @@ from domain.hardware_connection import (
     HardwareNotReadyError,
     RemoteControlState,
 )
-from domain.models import ConnectionState
+from domain.models import ConnectionState, DeviceCategory
 from hardware.interfaces import LogicalChannelRouteResult
 from hardware.factory import HardwareFactory
+from hardware.device_identity import device_info_for
 
 
 class FakeMeter:
@@ -40,6 +41,10 @@ class FakeMeter:
         if self.fail_measurement:
             raise RuntimeError("meter communication lost")
         return {1310: -1.0, 1550: -2.0}
+
+    def verify_connection(self):
+        self.call_threads.append(threading.get_ident())
+        return device_info_for(self, DeviceCategory.POWER_METER, state=ConnectionState.CONNECTED)
 
     def measure_reference_wavelengths(self):
         self.call_threads.append(threading.get_ident())
@@ -95,6 +100,10 @@ class FakeSwitch:
     def configured_channel_count(self):
         self.call_threads.append(threading.get_ident())
         return 48
+
+    def verify_connection(self):
+        self.call_threads.append(threading.get_ident())
+        return device_info_for(self, DeviceCategory.OPTICAL_SWITCH, state=ConnectionState.CONNECTED)
 
     def set_channel(self, channel):
         self.call_threads.append(threading.get_ident())

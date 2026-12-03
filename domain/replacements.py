@@ -2,9 +2,23 @@
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import math
 from uuid import uuid4
 
 from domain.limit_profiles import DEFAULT_MINIMUM_REPLACEMENT_IMPROVEMENT_DB
+
+REPLACEMENT_ANALYSIS_RULES_VERSION = 2
+
+
+def valid_replacement_losses(first, second) -> bool:
+    """Low-loss warnings do not invalidate finite, nonnegative measurements."""
+    try:
+        return all(
+            math.isfinite(float(value)) and float(value) >= 0
+            for value in (first, second)
+        )
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 @dataclass(frozen=True)
@@ -302,6 +316,7 @@ def analyze_replacements(
     model="",
     too_good_limit=None,
     wavelengths=(1310, 1550),
+    spare_candidate_ports=None,
 ):
     """Recommend worthwhile one-to-one replacements and designated spares.
 
@@ -311,6 +326,8 @@ def analyze_replacements(
     production ports join the unused extras and the combined pool is ranked
     best-first for designated-spare selection. Designated spares do not need
     to be within the warning limit because they are emergency-use backups.
+    ``spare_candidate_ports`` optionally restricts designation to ports with
+    committed extra-candidate evidence, without hiding displaced inventory.
     """
     if designed_channel_count < 1:
         raise ValueError("Designed channel count must be at least 1.")
@@ -337,6 +354,11 @@ def analyze_replacements(
         if channel not in production
     ]
     extras = {reading.port: reading for reading in extra_readings}
+    if any(
+        not valid_replacement_losses(item.loss_1310, item.loss_1550)
+        for item in (*production.values(), *extras.values())
+    ):
+        raise ValueError("Replacement analysis requires finite, nonnegative IL readings.")
     production_ports = {reading.port for reading in production.values()}
     overlapping_ports = sorted(production_ports.intersection(extras))
     if overlapping_ports:
@@ -432,10 +454,14 @@ def analyze_replacements(
             "within_warning_limit": reading.worst_loss <= optimization_limit,
             "within_optimization_limit": reading.worst_loss <= optimization_limit,
             "too_good": (
-                too_good_limit is not None and reading.worst_loss < too_good_limit
+                too_good_limit is not None
+                and min(reading.loss_1310, reading.loss_1550) < too_good_limit
             ),
         }
-        for reading in remaining[:bottom_spare_count]
+        for reading in [
+            item for item in remaining
+            if spare_candidate_ports is None or item.port in spare_candidate_ports
+        ][:bottom_spare_count]
     ]
     return result
 

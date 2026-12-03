@@ -396,6 +396,21 @@ replace the active session reference.
   measurement ID is the maximum considered ID for compatibility and referential
   integrity; it is not required to belong to the context run. Any source-state
   change marks the latest snapshot stale and requires a new calculation.
+- Replacement-analysis snapshots include `analysis_rules_version` in their
+  existing source JSON and fingerprint. Older/unversioned calculations remain
+  historical and cannot supply current recommendation links; Analyze
+  Replacements appends a new result without rewriting them. Nonnegative low IL
+  is valid, including zero; too-good warnings remain advisory for front-panel
+  measurements, extra candidates and post-replacement retests. Negative,
+  nonfinite or missing values remain invalid and never fall back to an older
+  favorable candidate.
+- The analysis result's `unused_physical_ports` records measured classification
+  and provenance for unused extras and displaced production ports, including
+  physical numbers below the front-panel boundary. Before replacement recording,
+  displacement is projected; after recording it follows the effective map.
+  Original measurement roles and readings are retained. This inventory does not
+  designate spares or turn logical-channel evidence into confirmed extra-candidate
+  evidence; recommendations and spare designations retain those evidence checks.
 - A database run load constructs one immutable UI read model containing the
   selected run, its current measurements, a lightweight unit run index, and
   assignment-scoped related-run snapshots. Related snapshots are built from

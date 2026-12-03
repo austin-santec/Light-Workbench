@@ -15,7 +15,12 @@ from domain.database_records import (
     RunRecord,
 )
 from domain.models import MeasurementRecord as DisplayMeasurement
-from domain.replacements import ReplacementReading, analyze_replacements
+from domain.replacements import (
+    REPLACEMENT_ANALYSIS_RULES_VERSION,
+    ReplacementReading,
+    analyze_replacements,
+    valid_replacement_losses,
+)
 
 
 RESULT_OPTIMIZED = "optimized"
@@ -268,9 +273,15 @@ def build_effective_replacement_projection(
     )
     front = []
     duplicate_ports = {}
+    low_loss_warnings = []
     for channel in range(1, count + 1):
         item = latest_front.get(channel)
         if item is None:
+            continue
+        if not valid_replacement_losses(
+            item.record.wavelength_1_il_db, item.record.wavelength_2_il_db
+        ):
+            review.append("Logical channel %d newest reading has invalid IL" % channel)
             continue
         expected_port = int(context_channel_map.get(channel, channel))
         actual_port = int(item.record.physical_port or item.record.logical_channel)
@@ -313,9 +324,13 @@ def build_effective_replacement_projection(
         lambda item: int(item.record.physical_port or item.record.logical_channel),
     )
     extras = []
-    too_good_extras = []
     for port, item in sorted(latest_extras.items()):
         if port in assigned_ports:
+            continue
+        if not valid_replacement_losses(
+            item.record.wavelength_1_il_db, item.record.wavelength_2_il_db
+        ):
+            review.append("Extra physical port %d newest reading has invalid IL" % port)
             continue
         assessment = profile.classify(
             float(item.record.wavelength_1_il_db),
@@ -323,14 +338,8 @@ def build_effective_replacement_projection(
             expected_pair,
         )
         if assessment.is_too_good:
-            too_good_extras.append(port)
-            continue
+            low_loss_warnings.append("Extra physical port %d: low-loss warning only" % port)
         extras.append(item)
-    if too_good_extras:
-        review.append(
-            "Too-good extra-port readings require review: %s"
-            % ", ".join(str(value) for value in too_good_extras)
-        )
 
     verifications = []
     for row in replacement_rows:
@@ -350,19 +359,21 @@ def build_effective_replacement_projection(
             verifications.append(ReplacementVerification(row, "awaiting_retest"))
             continue
         measured = max(matching, key=lambda item: _measurement_key(item.record))
-        assessment = profile.classify(
-            float(measured.record.wavelength_1_il_db),
-            float(measured.record.wavelength_2_il_db),
-            expected_pair,
-        )
-        if assessment.is_too_good:
+        if not valid_replacement_losses(
+            measured.record.wavelength_1_il_db, measured.record.wavelength_2_il_db
+        ):
             state = "invalid_retest"
-        elif assessment.is_fail:
-            state = "verified_failing"
-        elif assessment.is_optimization:
-            state = "verified_optimization_warning"
+            review.append("Logical channel %d latest retest has invalid IL" % row.logical_channel)
         else:
-            state = "verified_passing"
+            assessment = profile.classify(
+                float(measured.record.wavelength_1_il_db),
+                float(measured.record.wavelength_2_il_db), expected_pair,
+            )
+            state = (
+                "verified_failing" if assessment.is_fail else
+                "verified_optimization_warning" if assessment.is_optimization else
+                "verified_passing"
+            )
         verifications.append(ReplacementVerification(row, state, measured))
 
     production = tuple(item.display_record(context_run.wavelength_mode) for item in front)
@@ -390,16 +401,9 @@ def build_effective_replacement_projection(
         model=profile.model,
         too_good_limit=profile.too_good_below_db,
         wavelengths=expected_pair,
+        spare_candidate_ports={item.port for item in extra_readings},
     )
     measured_extra_ports = {item.port for item in extra_readings}
-    analysis["bottom_spares"] = [
-        item
-        for item in analysis.get("bottom_spares", ())
-        if item["physical_port"] in measured_extra_ports
-    ]
-    analysis["remaining_extras"] = [
-        port for port in analysis.get("remaining_extras", ()) if port in measured_extra_ports
-    ]
     front_by_channel = {
         item.record.logical_channel: item for item in front
     }
@@ -428,10 +432,47 @@ def build_effective_replacement_projection(
         if assessment.is_too_good
     ]
     if too_good_front:
-        review.append(
-            "Too-good front-panel readings require review: %s"
+        low_loss_warnings.append(
+            "Front-panel low-loss warnings only: %s"
             % ", ".join(str(value) for value in too_good_front)
         )
+    analysis["low_loss_warnings"] = low_loss_warnings
+
+    # Displacement is inventory evidence, not permission to designate a spare
+    # or reuse a logical-channel reading as a confirmed extra candidate.
+    projected_map = dict(context_channel_map)
+    for recommendation in analysis["recommendations"]:
+        projected_map[recommendation["logical_channel"]] = recommendation["candidate_physical_port"]
+    projected_displaced = {
+        item["current_physical_port"] for item in analysis["recommendations"]
+    }
+    recorded_displaced = {item.previous_physical_port for item in replacement_rows}
+    latest_physical = _latest_by(candidates, lambda item: int(item.record.physical_port))
+    unused_ports = (
+        measured_extra_ports | recorded_displaced | projected_displaced
+    ).difference(projected_map.values())
+    unused = []
+    for port in sorted(unused_ports):
+        item = latest_physical.get(port)
+        valid = item is not None and valid_replacement_losses(
+            item.record.wavelength_1_il_db, item.record.wavelength_2_il_db
+        )
+        assessment = profile.classify(
+            float(item.record.wavelength_1_il_db),
+            float(item.record.wavelength_2_il_db), expected_pair,
+        ) if valid else None
+        unused.append({
+            "physical_port": port,
+            "state": "projected_displaced" if port in projected_displaced else "unused",
+            "classification": (
+                "unavailable" if assessment is None else
+                "failing" if assessment.is_fail else
+                "optimization_warning" if assessment.is_optimization else "passing"
+            ),
+            "measurement": item.provenance() if valid else None,
+        })
+    analysis["unused_physical_ports"] = unused
+    analysis["remaining_extras"] = [item["physical_port"] for item in unused]
     awaiting = any(item.state == "awaiting_retest" for item in verifications)
     failing = any(item.is_fail for item in front_assessments)
     warning = any(item.is_optimization and not item.is_fail for item in front_assessments)
@@ -473,6 +514,7 @@ def build_effective_replacement_projection(
         for run in included
     ]
     source_material = {
+        "analysis_rules_version": REPLACEMENT_ANALYSIS_RULES_VERSION,
         "assignment_id": context_run.assignment_id,
         "context_run_id": context_run.run_id,
         "context_run_number": context_run.run_number,
@@ -490,6 +532,7 @@ def build_effective_replacement_projection(
     }
     encoded = json.dumps(source_material, sort_keys=True, separators=(",", ":"), default=str)
     source_snapshot = {
+        "analysis_rules_version": REPLACEMENT_ANALYSIS_RULES_VERSION,
         "assignment_id": context_run.assignment_id,
         "context_run_id": context_run.run_id,
         "context_run_number": context_run.run_number,

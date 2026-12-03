@@ -87,6 +87,23 @@ class ReplacementBatchSaveTests(unittest.TestCase):
     def setUp(self):
         self.repository, self.run, self.specs = make_batch_fixture()
 
+    def test_old_analysis_rules_reject_direct_and_batch_saves(self):
+        analysis = next(iter(self.repository.replacement_analyses.values()))
+        details = dict(analysis.result_details)
+        snapshot = dict(details["source_snapshot"])
+        snapshot.pop("analysis_rules_version")
+        details["source_snapshot"] = snapshot
+        self.repository.replacement_analyses[analysis.analysis_id] = replace(
+            analysis, result_details=details,
+        )
+        for save in (
+            lambda: self.repository.apply_routing_changes(self.specs, ()),
+            lambda: self.repository.append(self.specs[0]),
+        ):
+            with self.assertRaisesRegex(ValueError, "rules changed"):
+                save()
+        self.assertEqual(self.repository.replacements, {})
+
     def test_four_fresh_recommendations_save_together_and_keep_links(self):
         self.repository.apply_routing_changes(self.specs, ())
         saved = self.repository.replacement_history_for_assignment(self.run.assignment_id)
@@ -253,6 +270,24 @@ class SqlReplacementBatchSaveTests(unittest.TestCase):
         self.memory, self.run, self.specs = make_batch_fixture()
         self.factory = SqlBatchFactory(self.memory)
         self.repository = SqlBatchRepository(self.factory)
+
+    def test_sql_rejects_old_rules_before_any_direct_or_batch_insert(self):
+        analysis = next(iter(self.memory.replacement_analyses.values()))
+        details = dict(analysis.result_details)
+        snapshot = dict(details["source_snapshot"])
+        snapshot.pop("analysis_rules_version")
+        details["source_snapshot"] = snapshot
+        self.memory.replacement_analyses[analysis.analysis_id] = replace(
+            analysis, result_details=details,
+        )
+        for save in (
+            lambda: self.repository.apply_routing_changes(self.specs, ()),
+            lambda: self.repository.append(self.specs[0]),
+        ):
+            with self.assertRaisesRegex(ValueError, "rules changed"):
+                save()
+        self.assertEqual(self.factory.insert_count, 0)
+        self.assertEqual(self.memory.replacements, {})
 
     def test_sql_checks_every_source_before_any_insert_and_preserves_links(self):
         self.repository.apply_routing_changes(self.specs, ())

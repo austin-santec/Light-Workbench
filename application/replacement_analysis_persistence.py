@@ -16,6 +16,7 @@ from domain.database_records import (
     ReplacementAnalysisSpec,
     utc_now,
 )
+from domain.replacements import REPLACEMENT_ANALYSIS_RULES_VERSION
 
 
 RESULT_RECOMMENDATIONS_AVAILABLE = "recommendations_available"
@@ -72,6 +73,8 @@ class PersistedReplacementAnalysis:
 
     def is_current(self, current_source_state) -> bool:
         saved_snapshot = self.record.result_details.get("source_snapshot", {})
+        if saved_snapshot.get("analysis_rules_version") != REPLACEMENT_ANALYSIS_RULES_VERSION:
+            return False
         saved_fingerprint = saved_snapshot.get("state_fingerprint_sha256")
         if isinstance(current_source_state, Mapping):
             current_fingerprint = current_source_state.get(
@@ -166,6 +169,11 @@ class ReplacementAnalysisPersistenceWorkflow:
             raise ValueError("Replacement analysis requires an accepted measurement")
         result_status = classify_result(result)
         details = _json_safe(dict(result))
+        snapshot = dict(details.get("source_snapshot") or {})
+        snapshot.setdefault("analysis_rules_version", REPLACEMENT_ANALYSIS_RULES_VERSION)
+        if snapshot["analysis_rules_version"] != REPLACEMENT_ANALYSIS_RULES_VERSION:
+            raise ValueError("Replacement analysis rules changed; calculate a new analysis.")
+        details["source_snapshot"] = snapshot
         details.pop("recommendations", None)
         details.setdefault("effective_measurement_count", int(measurement_count))
         details["effective_measurement_count"] = int(measurement_count)

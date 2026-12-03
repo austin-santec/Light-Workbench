@@ -19,6 +19,25 @@ from run_data import MeasurementRecord
 
 
 class ReplacementAnalysisTests(unittest.TestCase):
+    def test_spare_ranking_filters_displaced_ports_before_limiting_count(self):
+        result = analyze_replacements(
+            [MeasurementRecord(1, 2.3, 2.3)],
+            [ReplacementReading(2, 0.3, 0.8), ReplacementReading(3, 2.4, 2.4)],
+            1, 2.25, model="OSX-150", bottom_spare_count=1,
+            spare_candidate_ports={2, 3},
+        )
+        self.assertEqual(result["remaining_extras"], [1, 3])
+        self.assertEqual([row["physical_port"] for row in result["bottom_spares"]], [3])
+
+    def test_invalid_loss_values_cannot_be_recommended(self):
+        for value in (-0.1, float("nan"), float("inf")):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "finite, nonnegative"):
+                    analyze_replacements(
+                        [MeasurementRecord(1, 7.0, 5.0)],
+                        [ReplacementReading(2, value, 0.8)], 1, 2.25,
+                    )
+
     def test_legacy_module_reexports_domain_service(self):
         self.assertIs(ReplacementReading, DomainReplacementReading)
 

@@ -639,30 +639,19 @@ class OP815:
         wavelength_index,
         wavelength_count,
     ):
-        """Describe an index/count convention difference without blocking power.
+        """Describe unavailable metadata without assuming a vendor index mapping.
 
         The vendor DLL's index fields are diagnostic metadata. The reported
         wavelength validates the OPM calibration setting; it does not identify
-        or verify the physical source wavelength. Keeping this distinction
-        prevents a harmless one-based or vendor-specific index convention from
-        stopping a normal production run.
+        or verify the physical source wavelength.
+        The index is not a position in our configured wavelength pair, and its
+        relationship to the reported count has not been vendor-qualified.
+        Keep both raw values in the trace without warning on numbering differences.
         """
-        configured = getattr(
-            getattr(self, "measurement_configuration", None),
-            "opm_wavelengths_nm",
-            WAVELENGTHS_NM,
-        )
-        expected_index = configured.index(requested_wavelength_nm)
-        if wavelength_count <= 0 or not 0 <= wavelength_index < wavelength_count:
+        if wavelength_count <= 0 or wavelength_index < 0:
             return (
                 "The ILM reported wavelength %d nm with index %d of %d; "
-                "the index/count metadata is outside the expected range."
-                % (requested_wavelength_nm, wavelength_index, wavelength_count)
-            )
-        if wavelength_index != expected_index:
-            return (
-                "The ILM reported wavelength %d nm with index %d of %d; "
-                "the index differs from the assumed zero-based mapping."
+                "the index/count metadata is unavailable or invalid."
                 % (requested_wavelength_nm, wavelength_index, wavelength_count)
             )
         return None

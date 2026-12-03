@@ -32,6 +32,7 @@ class HardwareConnectionManager(QObject):
     device_status_changed = pyqtSignal(object)
     snapshot_changed = pyqtSignal(object)
     operation_finished = pyqtSignal(str, object)
+    connection_verified = pyqtSignal(object, object)
     switch_ip_query_finished = pyqtSignal(str, object, object)
     switch_band_operation_finished = pyqtSignal(str, str, object, object)
     switch_firmware_query_finished = pyqtSignal(str, object, object)
@@ -287,9 +288,19 @@ class HardwareConnectionManager(QObject):
             details=", ".join(item.value for item in capabilities),
         )
         results = {}
+        with self._lock:
+            busy = sorted(set(self._owner_labels.values()))
+        if busy:
+            message = (
+                "Finish or close %s before verifying hardware connections."
+                % ", ".join(busy)
+            )
+            results = {capability: message for capability in capabilities}
+            self.operation_finished.emit(operation_name, results)
+            return results
         for capability in capabilities:
             try:
-                self._ensure_connected(capability)
+                self._verify_or_connect(capability)
                 results[capability] = ""
             except Exception as error:
                 results[capability] = str(error)
@@ -342,10 +353,52 @@ class HardwareConnectionManager(QObject):
             return self.hardware_factory.create_laser_source()
         return self.hardware_factory.create_switch()
 
-    def _ensure_connected(self, capability: HardwareCapability):
+    def _verify_or_connect(self, capability: HardwareCapability):
+        """Only explicit Connect requests probe or replace an idle session."""
+        with self._lock:
+            device = self._devices.get(capability)
+            previous = self._infos[capability]
+        if device is not None:
+            verifier = getattr(device, "verify_connection", None)
+            try:
+                if verifier is None:
+                    raise HardwareNotReadyError(
+                        "This adapter requires a fresh connection check."
+                    )
+                info = verifier()
+                if (
+                    not isinstance(info, DeviceInfo)
+                    or info.state != ConnectionState.CONNECTED
+                    or info.category != self._category_for(capability)
+                ):
+                    raise HardwareNotReadyError(
+                        "Hardware did not confirm a connected identity."
+                    )
+            except Exception as error:
+                self._record(
+                    SupportEventCategory.CONNECTION, "connection.verification_failed",
+                    level=SupportLogLevel.WARNING, capability=capability.value,
+                    error_message=str(error), status="reconnecting",
+                )
+                # Disconnect publishes loss before discovery and never reuses the
+                # stale object. A cleanup failure remains an error, not readiness.
+                self._disconnect(capability)
+            else:
+                self.connection_verified.emit(previous, info)
+                with self._lock:
+                    self._remote_control_states[capability] = (
+                        self._remote_control_state_for_device(capability, device)
+                    )
+                    self._set_info_locked(capability, info)
+                self._record_device("connection.verified", capability, info)
+                return device
+        return self._ensure_connected(capability, explicit=True)
+
+    def _ensure_connected(self, capability: HardwareCapability, *, explicit=False):
         with self._lock:
             if capability in self._devices:
                 return self._devices[capability]
+            previous = self._infos[capability]
             self._set_info_locked(
                 capability,
                 self._infos[capability].with_state(ConnectionState.CONNECTING),
@@ -392,6 +445,8 @@ class HardwareConnectionManager(QObject):
         with self._lock:
             self._devices[capability] = device
             self._remote_control_states[capability] = remote_state
+            if explicit:
+                self.connection_verified.emit(previous, info)
             self._set_info_locked(capability, info)
         self._record_device("connection.connected", capability, info)
         return device

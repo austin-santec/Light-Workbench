@@ -65,8 +65,22 @@ class SantecPowerMeter:
         return self._driver.find_devices()
 
     def connect(self):
+        if len(self.find_devices()) > 1:
+            raise RuntimeError(
+                "Multiple ILMs were detected. Connect only the intended ILM before retrying."
+            )
         self._driver.connect()
         self.configure_measurement(self._measurement_configuration)
+
+    def verify_connection(self) -> DeviceInfo:
+        """Check fresh USB identity and the open OPM session without changing it."""
+        devices = self.find_devices()
+        if len(devices) != 1 or devices[0][2] != self.usb_serial:
+            raise RuntimeError(
+                "The connected ILM is missing, changed, or ambiguous. Reconnect it."
+            )
+        self._driver.current_wavelength_details()
+        return self.get_device_info(state=ConnectionState.CONNECTED)
 
     def source_capability_profile(self):
         return self._source_profile
@@ -180,6 +194,11 @@ class SimulatedPowerMeter:
 
     def connect(self):
         self.connected = True
+
+    def verify_connection(self) -> DeviceInfo:
+        if not self.connected:
+            raise RuntimeError("Simulated power meter is not connected.")
+        return self.get_device_info(state=ConnectionState.CONNECTED)
 
     def source_capability_profile(self):
         return self._source_profile

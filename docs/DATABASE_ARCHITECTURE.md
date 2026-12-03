@@ -755,6 +755,24 @@ SHA-256 source-state fingerprint. The fingerprint and source IDs are stored in
 the existing analysis JSON, so append-only analyses can be labeled current,
 stale, or historical without adding mutable watermark columns.
 
+The source JSON/fingerprint includes `analysis_rules_version` (current value 2).
+Unversioned/older saved analyses remain readable history but are stale for
+current display/adoption; memory and SQL routing writes reject their linked
+recommendations, including direct and batch saves. No migration or historical
+rewrite is needed. A new calculation appends a fresh snapshot. Finite
+nonnegative low IL is eligible irrespective of the advisory too-good threshold;
+negative/missing/nonfinite evidence remains invalid. Verification still requires
+a matching accepted reading after the recorded replacement.
+
+`result_details_json.unused_physical_ports` stores projected/recorded unused
+inventory with measurement provenance and passing/failing/optimization/unavailable
+classification. A displaced port such as physical 26 can be unused on a
+36-channel unit while physical 37 serves logical 26. This changes neither the
+front-panel count nor original measurement roles. Failing displaced ports are
+visible as failing; they are not fabricated as confirmed extra candidates or
+automatically designated as spares. Spare ranking filters for confirmed-extra
+eligibility before applying the requested count.
+
 ### `vw_CurrentChannelMap`
 
 Combines `UNIT_SWITCH_ASSIGNMENTS.initial_channel_map_json` with the latest
