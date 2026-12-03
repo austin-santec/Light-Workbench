@@ -255,10 +255,19 @@ register is current-band readback; the operator confirms boot state before a run
 
 Every new acquisition/continuation/retest refreshes automatic band evidence.
 The run band remains fixed. A mismatch offers Start New Run, Change Back to Run
-Band, or Cancel. Automatic readback runs check before each pair and before a
-write, including database retries using the same pending UUID. A failed check
-discards the provisional sample, stops with normal cleanup, and offers band
-resolution after the worker thread finishes. Manual and confirmed-boot runs
+Band, or Cancel. During automatic-readback runs, band verification occurs once
+after locking the operator-selected pair and immediately before requesting its
+save, including each database retry using the same pending UUID. Live updates,
+repeated measurements, channel changes and operator waits perform no band
+queries. This verifies the band at acceptance time, not throughout acquisition;
+a change that reverses between checks is not detected.
+A failed save-time check discards the provisional sample and stops with normal
+cleanup, including during SCPI/CLI extra-port testing. After worker cleanup, a
+confirmed opposite band offers mismatch resolution. An unreadable band instead
+shows Could not verify operating band, explains that the reading was not saved,
+and includes the communication error; it does not offer a hardware band write
+or require a new run. Accepted data remains saved and continuation requires
+fresh verification. Manual and confirmed-boot runs
 cannot electronically detect external changes; their evidence is labeled as
 such. Band changes clear temporary readings, preserve accepted data and session
 references, and never change wavelength mode, channel maps or criteria.
@@ -331,6 +340,33 @@ reference calculation requires measurement hardware only. Live IL, Red Light,
 and Power Diagnostics may connect only their required capability and update the
 same global status. Partial connection success is retained, and a lease conflict
 is rejected in the application layer rather than relying on disabled buttons.
+
+### Automatic idle preview
+
+After measurement hardware connects and is remote-ready, Current readings
+automatically displays complete SM/MM pairs while `Live preview` is checked
+(on by default each launch). No optical switch or database connection is
+required. It shows raw power in dBm until a matching valid session reference
+is available, then IL in dB. Loading historical reference values does not
+authorize live IL. The preview never routes a switch or records a run.
+
+Each pair acquires the measurement capability with an `Idle live preview`
+lease on the existing hardware executor. It uses the active timing profile,
+including scheduled averaging and the pause after each completed pair.
+The OP815's existing acquisition cleanup restores wavelength and turns sources
+off before lease release. There is no persistent source-on preview mode.
+Native acquisition is not interrupted mid-call: pause, foreground actions and
+close wait asynchronously for that cleanup; obsolete pairs are discarded.
+
+Start Run, Calculate Reference, meter dialogs, Connect/Disconnect, local-mode
+requests and timing edits yield the preview before taking control. Foreground
+readiness treats the preview owner as yieldable, while actual lease acquisition
+remains exclusive. Modal meter tools keep preview paused until they close.
+Returning to remote mode or finishing foreground work resumes it when ready.
+Errors stop automatic retries and show an actionable message; reconnecting or
+toggling Live preview is an explicit retry. Device/configuration/reference/
+timing changes invalidate outstanding display results. Physical source cleanup
+and packaged handoff behavior still require manual hardware qualification.
 
 `PowerMeasurementDiagnosticsDialog` is also an independent, non-recording
 workflow. `application/power_diagnostics_controller.py` owns the OP815/meter
@@ -510,8 +546,9 @@ reports that cleanup is still in progress so an active vendor session cannot
 be abandoned silently. Informational dialogs without hardware resources may
 continue to use normal Qt `accept()`/`reject()` behavior.
 
-Automatic Live IL and Live Write Mode use a shared 250 ms software pacing
-delay after each complete two-wavelength measurement. This delay is separate
+Automatic Live IL, idle preview and Live Write Mode use the applicable timing
+profile's live-update pause (250 ms by default) after each complete
+two-wavelength measurement. This delay is separate
 from wavelength, source, and source-off settling times; it controls when the
 next measurement request begins and does not change instrument timing.
 

@@ -57,10 +57,14 @@ class BandVerificationError(RuntimeError):
     def __init__(self, expected: str, actual: str | None, detail: str = "") -> None:
         self.expected = expected
         self.actual = actual
-        super().__init__(
-            "Run requires %s; device band is %s. %s"
-            % (expected, actual or "unavailable", detail)
+        self.detail = detail
+        message = (
+            "Could not verify operating band (run requires %s). This reading was not saved."
+            % expected
+            if actual is None
+            else "Run requires %s; device band is %s." % (expected, actual)
         )
+        super().__init__(message + (" " + detail if detail else ""))
 
 
 class BandConnectionError(RuntimeError):

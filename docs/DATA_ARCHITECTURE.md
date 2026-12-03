@@ -50,6 +50,14 @@ the assignment. COC/composite qualification also requires matching bands.
 Changing the device band never relabels stored attempts. See HARDWARE_ARCHITECTURE
 for mismatch, restart, manual fallback and provisional-reading discard behavior.
 
+For automatic current-band readback, each new/continued/retested acquisition
+refreshes band evidence. During acquisition, the band is checked once before
+each accepted-measurement save attempt, including retries of the same UUID.
+Provisional live readings do not trigger band queries. A mismatch or unavailable
+readback blocks persistence; previously accepted rows remain intact. This is
+save-time verification and does not establish the band's state during an earlier
+provisional reading or detect intervening changes that have already reversed.
+
 Reference values are measurement-session inputs and should not be treated as
 permanent unit data. Replacement analysis is derived from assignment-scoped
 source data, but each database calculation is persisted as an immutable
@@ -315,6 +323,14 @@ OSX-150 MM remains reviewable and analyzable as run data, but is blocked from
 COC export because no approved OSX-150 MM template/profile exists.
 
 ## Reference authorization and audit model
+
+Idle `Live preview` uses only the authorized matching session reference for
+its displayed IL; otherwise it displays absolute power in dBm. Loaded-run
+references and reference-widget values cannot authorize it. Preview pairs
+never enter accepted-attempt history, pending Write IL payloads, run timing,
+SQL persistence, replacement analysis, or COC projections. Loading/clearing
+run data invalidates outstanding preview replies without changing saved data;
+the next eligible preview remains separate from the historical results table.
 
 Reference values are not authorized merely because numbers appear in the main
 window. The Reference panel is beside Hardware Controls below Current

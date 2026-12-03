@@ -27,6 +27,12 @@ loaded run, while the separate panel describes connected hardware. Loading a
 run never writes hardware. Run band is immutable across stop/continue/retest;
 changing band requires a separate run or restoring the original device band.
 Band metadata uses the existing hardware snapshot; no new table is needed.
+Automatic-readback runs verify band once per measurement save attempt, after
+locking the selected pair and before requesting persistence. Each save retry
+checks again; acquisition/live updates do not poll the band. Unavailable band
+readback blocks the save and stops acquisition with normal cleanup, then shows
+a communication-failure message separate from confirmed mismatch resolution.
+Accepted data and the existing run remain available for verified continuation.
 
 OSX-150 CLI firmware information uses `domain/switch_firmware.py`,
 `application/switch_firmware.py` and `ui/switch_firmware.py`. The read-only
@@ -431,6 +437,23 @@ when the workflow closes; it never closes the manager-owned DLL or VISA
 session. This allows normal runs, reference calculation, Live IL, Red Light,
 and Power Diagnostics to reuse one connection without exposing native handles
 across worker threads or allowing simultaneous control.
+
+`application/idle_live.py` owns the non-recording idle preview scheduler and
+immutable reading context; `ui/idle_live_workflow.py` renders it in Current
+readings. The default-on, session-only `Live preview` checkbox permits one
+complete pair at a time on the hardware manager's executor, using the selected
+SM/MM configuration and active timing/averaging profile. Without an authorized
+matching session reference it displays power in dBm; with one it displays IL
+in dB. Historical run references never authorize the preview.
+
+Foreground meter tools, reference calculation, Start Run, connection changes,
+and local-mode requests suspend preview and resume their action only after the
+pending pair has cleaned up and released its lease. This handoff is asynchronous;
+the preview owner does not disable Start Run or reference controls. Context
+changes discard old replies. Clear Workspace retains the checkbox choice and
+can resume preview on the connected ILM. Preview updates do not create pending
+Write IL payloads, alter the table, or persist measurements. Acquisition errors
+stop automatic retries; the operator must reconnect or explicitly retry.
 
 The optional switch network-information capability is exposed through the
 persistent manager as an asynchronous `Tools > Get IP...` operation. It acquires

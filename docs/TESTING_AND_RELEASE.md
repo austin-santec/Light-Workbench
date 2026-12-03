@@ -21,6 +21,25 @@ domain models. These tests should be fast and hardware-free.
 
 ### Adapter contract tests
 
+`tests/test_idle_live.py` covers automatic preview using fake meters and
+offscreen Qt: raw power versus session-authorized IL, SM/MM pairs, one pending
+read, profile pacing, malformed pairs, stale replies, error retry suppression,
+exclusive ownership, native-thread serialization, source cleanup, foreground
+handoff, workspace cancellation, local/remote transitions and asynchronous
+close. UI checks ensure preview does not create a pending write or table rows,
+does not authorize historical references, and does not disable foreground
+controls. A failed legacy-file load must resume preview.
+
+Before release, qualify the connected OP815 with and without a valid session
+reference, both modes and representative timing/averaging profiles. Verify
+live display without a switch/database, checkbox pause, local/remote control,
+Start Run, reference calculation, Live IL/diagnostics dialogs, reconnect/device
+swap, history loads/Clear Workspace and closing mid-pair. Confirm sources turn
+off before each handoff and no preview can be written to a run. Exercise loss
+of communication and explicit retry without an automatic reconnect loop. Check
+both themes/scaling and the packaged application. Fake tests establish none of
+these physical or deployment observations.
+
 Low-loss replacement recovery uses `tests/test_effective_replacement_analysis.py`,
 `tests/test_low_loss_recovery.py`, and the replacement-analysis/batch suites.
 Synthetic 36-front/37-physical data must recommend 37 for failing logical 26
@@ -89,7 +108,16 @@ unsupported-register fallback versus timeout, .99.10/no-IP/manual/cancel paths,
 unchanged USB availability on CLI failure, current/default readback invariants,
 restart warnings and Change Current Band Too, immutable loaded band, fresh
 continuation checks, late results, pending-write retry checks and opposite-band
-analysis exclusion. Captured-response regressions cover the text plus four-byte
+analysis exclusion. Save-time policy regressions count zero band queries during
+live/repeated acquisition and channel routing, one query per measurement save
+attempt, and a fresh check per retry with the same sample/UUID. Matching-band
+saves retain the acknowledgement handshake; opposite-band and timeout failures
+block writes and clean up. Both SCPI and CLI extra-port save paths must propagate
+band failures to run-level handling instead of optical-signal prompts. Unavailable
+readback shows the underlying error without mismatch/new-run/band-write choices;
+confirmed mismatches retain their existing resolution. Manual/default-only
+workflows retain their original evidence requirements.
+Captured-response regressions cover the text plus four-byte
 status footer, fragmented success frames, exact Invalid register address errors,
 nonzero/unknown status, truncated frames and footer-only payload rejection.
 These automated tests use no physical hardware or live SQL. Read-only physical
@@ -101,7 +129,11 @@ framing on each board version. Exercise assigned/unassigned/unavailable IP,
 manual selection, actual O/C changes, default-only restart/boot confirmation,
 dual-board default and current independently, reboot reverting to default,
 stop/reconnect/continue mismatch resolution, and temporary-read discard with a
-database retry. Confirm source/reference behavior and optical settling with
+database retry. For the start-and-save policy, inspect trace logs while allowing
+multiple live updates on one channel: there should be no band requests until
+Write IL, then one check per save attempt. On controlled test data, qualify
+matching, opposite-band and unavailable-readback save outcomes, both extra-port
+routing methods and continuation after failure. Confirm source/reference behavior and optical settling with
 qualified equipment; do not infer it from register readback or invent a delay.
 Review the panel and dialogs in both themes at workstation scaling. The normal
 SCPI routing and extra-port CLI paths must retain their existing qualification.

@@ -18,6 +18,12 @@ binding: `ui/switch_firmware.py`. Band and fw clients share the bounded text/sta
 transport in `hardware/santec_cli_transport.py`; `hardware/santec_firmware.py`
 exposes the fixed fw query. Migration 0008 adds nullable switch-level JSON.
 
+Automatic non-recording preview: `application/idle_live.py` owns scheduling,
+context generations and asynchronous handoff; `ui/idle_live_workflow.py` owns
+main-window presentation and foreground pause/resume. Reads execute through
+`application/hardware_connection.py`, sharing its existing exclusive leases
+and hardware executor. Preview has no persistence boundary.
+
 ```text
 ilm_app.py, ILMReadLoss.py       Application entry points
 application/                     Workflow controllers, persistent hardware ownership/leases, measurement workers, support logging, run-start preflight/planning boundaries, and diagnostic tracing

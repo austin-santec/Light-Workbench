@@ -234,6 +234,8 @@ from ui.operator_session import OperatorSessionDialog
 from ui.switch_band import SwitchBandPanel
 from ui.switch_band_workflow import SwitchBandWorkflowMixin
 from ui.switch_firmware import SwitchFirmwareWorkflowMixin
+from ui.idle_live_workflow import IdleLiveWorkflowMixin
+from application.idle_live import IDLE_LIVE_OWNER
 from domain.support_events import SupportEventCategory, SupportLogLevel
 from config.app_config import DEFAULT_PATHS
 from domain.measurement_timing import (
@@ -859,7 +861,7 @@ class ShortcutButton(QPushButton):
         self.setAccessibleName(str(title))
 
 
-class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWindow):
+class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWindow):
     reference_values_changed = pyqtSignal(float, float)
 
     def __init__(
@@ -1088,6 +1090,7 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
         )
         self._refresh_admin_branding()
         self._connect_hardware_controller()
+        self._init_idle_live()
         self._record_support(
             SupportEventCategory.APPLICATION,
             "application.main_window_ready",
@@ -1577,7 +1580,7 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
             self.hardware_status_panel.set_remote_mode_state(
                 _snapshot.remote_control_state,
                 connected=_snapshot.connected,
-                busy=bool(_snapshot.owner),
+                busy=bool(_snapshot.owner and _snapshot.owner != IDLE_LIVE_OWNER),
             )
         self._sync_reference_context()
         if self.run_data is None:
@@ -1591,6 +1594,9 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
 
     def _request_ilm_remote_mode(self, enabled: bool):
         """Request an OP815 local/remote transition through the manager."""
+        if self._yield_idle_live(lambda: self._request_ilm_remote_mode(enabled)):
+            return
+        self._idle_remote_pending = True
         self._record_support(
             SupportEventCategory.CONNECTION,
             "connection.measurement_remote_mode_requested",
@@ -1601,6 +1607,7 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
 
     def _measurement_remote_mode_finished(self, result):
         """Render the result of a non-disconnecting remote-mode transition."""
+        self._idle_remote_pending = False
         if result.error:
             QMessageBox.warning(
                 self,
@@ -1684,6 +1691,7 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
 
         self._refresh_band_controls()
         self._refresh_firmware_controls()
+        self._sync_idle_live()
 
     def _set_run_purpose_editable(self, editable: bool):
         """Keep purpose immutable for loaded history and active runs."""
@@ -1753,7 +1761,7 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
             or self.switch_band_controller.busy
             or self.switch_firmware_controller.busy
             or any(
-                self.hardware_connection_manager.snapshot(capability).owner
+                self.hardware_connection_manager.snapshot(capability).owner not in ("", IDLE_LIVE_OWNER)
                 for capability in HardwareCapability
             )
         )
@@ -1929,6 +1937,8 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
         }.get(capability, str(capability))
 
     def _start_hardware_connection_operation(self, operation):
+        if self._yield_idle_live(lambda: self._start_hardware_connection_operation(operation)):
+            return
         if self._operator_session_busy():
             QMessageBox.warning(
                 self,
@@ -2592,6 +2602,13 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
         current_reading_header = QHBoxLayout()
         current_reading_header.addWidget(self.current_channel_label)
         current_reading_header.addStretch()
+        self.idle_live_checkbox = QCheckBox("Live preview")
+        self.idle_live_checkbox.setChecked(True)
+        self.idle_live_checkbox.setToolTip(
+            "Automatically cycle the ILM sources and wavelengths while idle. "
+            "Shows power until a valid session reference is available; never records data."
+        )
+        current_reading_header.addWidget(self.idle_live_checkbox)
         self.hardware_live_indicator = QLabel("● LIVE")
         self.hardware_live_indicator.setObjectName("live_indicator")
         self.hardware_live_indicator.setToolTip(
@@ -3181,6 +3198,7 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
         else:
             label = "Reference status: %s" % self.reference_session.reason
         self.reference_status_label.setText(label)
+        self._sync_idle_live()
 
     def _reference_values_changed_by_admin(self, *_values):
         if self._syncing_reference_widgets:
@@ -3522,6 +3540,8 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
 
     def show_timing_profiles(self):
         """Open the administrator-only production timing profile editor."""
+        if self._yield_idle_live(self.show_timing_profiles):
+            return
         if not self.admin_session.is_active:
             return
         if self.hardware_run_active:
@@ -3720,6 +3740,7 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
             if self.database_run_context is not None
             else None
         )
+        self._invalidate_idle_live()
         # Cancel any delayed Start Run queued behind band detection.
         self._cancel_pending_band_start()
         self._band_issue = None
@@ -3990,6 +4011,8 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
 
     def show_live_il_reading(self):
         """Open the meter-only live IL reader without touching run data."""
+        if self._yield_idle_live(self.show_live_il_reading):
+            return
         if self.hardware_run_active:
             QMessageBox.warning(
                 self,
@@ -4260,6 +4283,8 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
 
     def show_power_measurement_diagnostics(self):
         """Open the non-recording raw-power diagnostic tool."""
+        if self._yield_idle_live(self.show_power_measurement_diagnostics):
+            return
         if self.hardware_run_active:
             QMessageBox.warning(
                 self,
@@ -4332,6 +4357,8 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
 
     def calculate_reference(self):
         """Calculate references directly, without opening the Live IL window."""
+        if self._yield_idle_live(self.calculate_reference):
+            return
         if self.hardware_run_active:
             QMessageBox.warning(
                 self,
@@ -5147,10 +5174,12 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
         if self._hardware_connection_operation_active:
             self.statusBar().showMessage("Wait for hardware connection verification to finish.")
             return
+        self._invalidate_idle_live()
         self._cancel_pending_band_start()
         try:
             run_data = self.run_repository.load_csv(path)
         except (OSError, ValueError) as error:
+            self._sync_idle_live()
             QMessageBox.critical(self, "Could not open run", str(error))
             return
 
@@ -5932,6 +5961,7 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
 
     def _apply_database_run_context(self, context, *, update_setup=True):
         """Publish one committed database snapshot to existing UI consumers."""
+        self._invalidate_idle_live()
         if update_setup:
             self._cancel_pending_band_start()
             self._band_issue = None
@@ -6373,6 +6403,8 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
         return True
 
     def start_hardware(self, channels=None, retest=False):
+        if self._yield_idle_live(lambda: self.start_hardware(channels, retest)):
+            return
         if self._hardware_connection_operation_active or self._hardware_identity_mismatch:
             self.statusBar().showMessage(
                 "Verify the hardware connection before starting this run."
@@ -9674,6 +9706,22 @@ class MainWindow(SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWind
         self.load_run_button.setEnabled(available)
 
     def closeEvent(self, event):
+        self._idle_closing = True
+        self.idle_live.suspend()
+        if self.idle_live.busy:
+            event.ignore()
+            self.idle_live.when_idle(lambda: QTimer.singleShot(0, self.close))
+            return
+        try:
+            self._close_window_event(event)
+        finally:
+            if event.isAccepted():
+                self.idle_live.close()
+            else:
+                self._idle_closing = False
+                self._sync_idle_live()
+
+    def _close_window_event(self, event):
         if hasattr(self, "support_log_size_timer"):
             self.support_log_size_timer.stop()
         self._record_support(

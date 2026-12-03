@@ -2135,7 +2135,11 @@ class MainWindowTests(unittest.TestCase):
             QTest.qWait(25)
 
             self.assertTrue(window.hardware_connection_manager.run_ready)
-            self.assertTrue(window.close())
+            window.close()
+            for _ in range(100):
+                if ReferenceMeter.instances[-1].closed and ReferenceSwitch.instances[-1].closed:
+                    break
+                QTest.qWait(5)
 
             self.assertTrue(ReferenceMeter.instances[-1].closed)
             self.assertTrue(ReferenceSwitch.instances[-1].closed)

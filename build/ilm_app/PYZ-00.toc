@@ -82,6 +82,10 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\application\\hardware_session.py',
    'PYMODULE'),
+  ('application.idle_live',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\application\\idle_live.py',
+   'PYMODULE'),
   ('application.live_controller',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\application\\live_controller.py',
@@ -1665,6 +1669,10 @@
   ('ui.hardware_status',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\ui\\hardware_status.py',
+   'PYMODULE'),
+  ('ui.idle_live_workflow',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\ui\\idle_live_workflow.py',
    'PYMODULE'),
   ('ui.live_il_reading',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '

@@ -196,6 +196,97 @@ observations. [TESTING_AND_RELEASE](docs/TESTING_AND_RELEASE.md) owns procedures
 
 ## Recent Implementation Records
 
+### 2026-12-03 — Start-and-save band verification (uncommitted against `9dfa63d`)
+
+- **Approval/evidence:** user approved checking at start/continue/retest and
+  once per measurement save attempt, with no polling during live acquisition.
+  Read-only inspection of local `light-workbench-2026-12-03-part02.jsonl`
+  identified two CLI timeouts for unit 19123/run 2 at 15:11:03 and 15:19:28
+  Pacific. Successful preceding reads all reported O band (16 and 264 reads in
+  the respective acquisition sessions). This establishes read failures, not a
+  confirmed band change or a specific network/device root cause.
+- **Implemented:** removed the per-pair check from
+  `application/measurement_worker.py`. Existing fresh-start detection and
+  worker-side checks after locking the selected sample/before persistence remain,
+  including retries with the same UUID and the persistence acknowledgement
+  handshake. Live updates, repeat reads, routing and operator waits no longer
+  poll the band. SCPI/CLI extra-port handlers propagate band failures through
+  normal run cleanup instead of treating them as optical-signal problems.
+  `domain/switch_band.py` retains the communication detail and distinguishes
+  unreadable-band errors in logs; `ui/switch_band_workflow.py` shows Could not
+  verify operating band with the failure detail and explains that the reading
+  was not saved. It offers no band write or forced new run for an unreadable
+  band. Confirmed mismatches retain their existing resolution choices.
+- **Data/safety:** a failed check blocks the save, discards the temporary sample
+  and stops acquisition with existing cleanup. Accepted data and immutable run
+  band remain intact; continuation needs fresh verification. Default-only/manual
+  behavior is unchanged. This is save-time verification; it does not establish
+  the band's state throughout an earlier provisional pair or detect transient
+  changes that reverse between checks. No hardware commands, transport timeout
+  constants, SQL schema/data, or source-settling rules changed.
+- **Automated verified:** Python 3.11 x86, fake hardware/offscreen Qt:
+  `python -B -m unittest tests.test_switch_band tests.test_measurement_worker
+  tests.test_idle_live`: **102 tests OK**, 1.601 s. Final
+  `python -B -m unittest discover -s tests`: **987 tests OK, 13 SQL integration
+  skips**, 26.875 s. Eight added tests cover zero acquisition polling, exact
+  save counts, new/continue/retest detection, timeout/mismatch handling and both
+  extra routing paths; existing UUID retry checks remain and assert counts.
+  Four changed Python modules passed syntax compilation without bytecode;
+  operator-guide HTML tags are balanced and `git diff --check` passed.
+- **Documentation/handoff:** updated PROGRAM_DESIGN, HARDWARE_ARCHITECTURE,
+  DATA_ARCHITECTURE, TESTING_AND_RELEASE and IL Instructions. Earlier uncommitted
+  automatic-preview work is preserved. No real hardware/SQL commands, build,
+  commit, generated-artifact edits or target visual walkthrough performed.
+  **Manual verification pending:** rebuild when requested, then qualify a real
+  dual-register board: no band queries during live updates, one per Write IL/save
+  retry, matching-band save, blocked mismatch/timeout with proper cleanup and
+  verified continuation, including SCPI/CLI extras. Physical/deployment behavior
+  remains unqualified.
+
+### 2026-12-03 — Automatic idle live preview (uncommitted against `9dfa63d`)
+
+- **Approval:** user approved automatic non-recording live IL after connecting
+  the ILM and requested continuation after the usage interruption.
+- **Implemented:** `application/idle_live.py` schedules one complete pair at a
+  time with immutable device/mode/reference/timing context and stale-result
+  rejection. `application/hardware_connection.py` performs reads on its existing
+  native executor with an exclusive measurement lease. No routing, discovery,
+  run creation, measurement persistence, or SQL migration is added.
+  `ui/idle_live_workflow.py` and `ilm_app.py` provide the default-on session-only
+  Live preview checkbox, LIVE display, dBm without an authorized matching
+  session reference, and dB with one. Historical run references and widget
+  values cannot authorize live IL; preview never creates a Write IL payload or
+  alters accepted data/table rows.
+- **Lifecycle:** foreground meter tools, reference calculation, Start Run,
+  Connect/Disconnect, local-mode requests and timing edits suspend preview and
+  wait asynchronously for pair cleanup/lease release. Modal tools retain that
+  pause until closing. Clear/load/device changes discard old results; failed
+  file loads resume preview. Errors stop automatic retries and show an explicit
+  retry/reconnect message. Main-window close waits for the pending pair before
+  disconnecting devices. Existing OP815 source-off/wavelength cleanup is reused;
+  no native commands, settling rules, or firmware assumptions changed.
+- **Automated verified:** Python 3.11 x86 with offscreen Qt and fake hardware:
+  `python -B -m unittest tests.test_idle_live` **23 tests OK**, 0.838 s;
+  final `python -B -m unittest discover -s tests` **979 tests OK, 13 SQL
+  integration skips**, 27.076 s. Earlier focused manager/connection/window/
+  preview run: **188 tests OK**, 9.687 s. Initial continuation work found an
+  existing synchronous-close assertion incompatible with asynchronous preview
+  cleanup; it now waits for fake-device closure and retains disconnect checks.
+  Six changed/new Python modules passed syntax compilation without bytecode;
+  operator-guide HTML tags are balanced, new module references exist, and
+  `git diff --check` passed. Optional Black is unavailable; not installed.
+- **Documentation:** PROGRAM_DESIGN, PROJECT_LAYOUT, HARDWARE_ARCHITECTURE,
+  DATA_ARCHITECTURE, TESTING_AND_RELEASE and ILM_READING_GUIDE describe ownership,
+  non-recording/reference boundaries, foreground handoff and pending release
+  qualification. No generated artifacts or database files were edited.
+- **Manual verification pending:** no real hardware/SQL, visual walkthrough,
+  packaged/deployment testing, build or commit performed. Next: manually verify
+  real OP815 raw/referenced SM/MM display, timing/averaging, checkbox/local-mode
+  pause, source-off cleanup, start/reference/tool handoffs, disconnect/reconnect,
+  device swap, history/Clear Workspace and close mid-pair. Confirm failures stop
+  updates and require explicit retry. Rebuild only when requested; physical
+  and target-station behavior remain unqualified.
+
 ### 2026-12-01 — OSX-150 CLI firmware metadata (uncommitted against `281dbe7`)
 
 - **Approval / scope:** implemented the approved read-only `fw` collection,

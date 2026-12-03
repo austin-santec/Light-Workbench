@@ -285,6 +285,17 @@ class SwitchBandWorkflowMixin:
         error, self._band_issue = self._band_issue, None
         if error is None:
             return
+        if error.actual is None:
+            QMessageBox.warning(
+                self, "Could not verify operating band",
+                "This reading was not saved. The run requires %s, but its "
+                "current band could not be read.\n\n%s\n\n"
+                "Acquisition has stopped. Previously accepted measurements "
+                "remain saved. Check the connection, then select Start Run "
+                "to continue this run after band verification succeeds."
+                % (error.expected, error.detail or "No valid band response was received."),
+            )
+            return
         if self._band_mismatch_choice(error.expected, error.actual) == "new":
             if self.run_data is not None:
                 self.hardware_run_number.setValue(int(self.run_data.metadata.get("Run number") or 1) + 1)

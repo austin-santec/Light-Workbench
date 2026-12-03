@@ -19,6 +19,7 @@ from domain.models import ConnectionState, DeviceCategory, DeviceInfo
 from hardware.device_identity import device_info_for
 from hardware.factory import HardwareFactory
 from domain.support_events import SupportEventCategory, SupportLogLevel
+from application.idle_live import IDLE_LIVE_OWNER, IdleLiveContext
 
 
 class HardwareConnectionManager(QObject):
@@ -87,7 +88,7 @@ class HardwareConnectionManager(QObject):
     @property
     def measurement_ready(self) -> bool:
         return all(
-            self.snapshot(capability).available
+            self._available_for_foreground(capability)
             and self.snapshot(capability).remote_ready
             for capability in self.required_measurement_capabilities()
         )
@@ -99,9 +100,49 @@ class HardwareConnectionManager(QObject):
     @property
     def run_ready(self) -> bool:
         return all(
-            self.snapshot(capability).available
+            self._available_for_foreground(capability)
             for capability in self.required_run_capabilities()
         )
+
+    def _available_for_foreground(self, capability: HardwareCapability) -> bool:
+        snapshot = self.snapshot(capability)
+        return snapshot.connected and snapshot.owner in ("", IDLE_LIVE_OWNER)
+
+    def read_idle_preview(self, context: IdleLiveContext, cancelled: threading.Event) -> Future:
+        """Read one pair through the existing owner executor; never connect or save."""
+        return self._submit(self._read_idle_preview, context, cancelled)
+
+    def _read_idle_preview(self, context, cancelled):
+        capability = HardwareCapability.MEASUREMENT
+        info = self.snapshot(capability).device_info
+        identity = (info.model, info.serial_number, info.resource_address)
+        if cancelled.is_set() or identity != context.device_key[:3]:
+            return None
+        token = object()
+        self._acquire(capability, token, IDLE_LIVE_OWNER, False)
+        try:
+            if cancelled.is_set():
+                return None
+            self.invoke_optional(capability, token, "configure_measurement", context.configuration)
+            self.invoke_optional(capability, token, "configure_timing", context.timing)
+            self.invoke_optional(
+                capability, token, "set_trace_metadata", workflow_type="idle_live_preview",
+                workflow_id="", run_id=None, run_number=None, unit_serial="", switch_serial="",
+            )
+            self.invoke_optional(
+                capability, token, "set_trace_context", method="idle_live_preview",
+                acquisition_method="idle_preview", measurement_id=None, operation_id=None,
+                logical_channel=None, physical_port=None, channel=None,
+                reference_1310_dbm=None, reference_1550_dbm=None,
+                reference_850_dbm=None, reference_1300_dbm=None, reference_power_dbm=None,
+            )
+            if cancelled.is_set():
+                return None
+            # OP815's existing two-wavelength method restores wavelength and turns
+            # sources off in its finally path before returning or raising.
+            return self.invoke(capability, token, "measure_both_wavelengths")
+        finally:
+            self._release(capability, token)
 
     def connect_all(self) -> Future:
         return self._connect_capabilities(
