@@ -240,6 +240,11 @@ history, or clipboard data. They are never uploaded and require no network
 connection. Existing destinations receive a collision-safe numeric suffix.
 The logger is flushed before export, and the result is logged only after the
 ZIP closes successfully.
+The flush barrier reports completion and failure to the caller. If it times
+out or the active stream cannot be flushed, export shows a retry message and
+does not create a bundle from pending log data. This barrier covers queued
+events before the request; it does not freeze ongoing acquisition or guarantee
+recovery of earlier events held only in the bounded memory fallback.
 
 ## Failure and shutdown behavior
 
@@ -248,6 +253,25 @@ overflow increments a dropped-event counter; warning/error events displace an
 older queued event where practical, and a later `logging.events_dropped` event
 records the loss. Serialization, redaction, maintenance, subscriber, and writer
 errors are isolated from production operations.
+
+The logging worker retains an append handle for the selected active JSONL file
+and still flushes after every event; no batching interval or delayed-flush window
+is introduced. The existing path/size selection supplies the file identity;
+rotation, a date/path/identity change or fallback closes the old handle before
+opening the new destination. Inactive-file compression runs after the prior
+active handle has been released. Write/open/flush failures retain the existing
+fallback and bounded-memory behavior. Close failures remain diagnostic errors.
+
+Flush requests and final close execute on the logging worker. A bounded service
+shutdown does not close a stream from the GUI while a write is running. If the
+queue is full and a stop marker cannot be added, the worker exits and closes
+after the queued work drains. A blocked writer can outlive the shutdown wait;
+the existing forced-termination/power-loss limits below still apply.
+
+Each Logging Status request calculates managed-log size once and derives the
+over-limit flag from that same total and writer threshold. The approximately
+30-second size-warning interval is unchanged. Totals are not permanently cached;
+operator deletion of inactive managed files is reflected by the next request.
 
 Normal shutdown performs a bounded flush and records cleanup. Uncaught Python
 exceptions are captured through preserving main- and worker-thread hooks.

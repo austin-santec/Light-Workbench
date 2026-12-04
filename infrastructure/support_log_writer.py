@@ -7,7 +7,7 @@ import re
 from collections import deque
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import Callable, Mapping, TextIO
 
 from config.app_config import (
     SUPPORT_LOG_COMPRESSION_AFTER_DAYS,
@@ -159,6 +159,10 @@ class SupportLogWriter:
         self.last_error = ""
         self._active_date: date | None = None
         self._closed = False
+        self._stream: TextIO | None = None
+        self._stream_path: Path | None = None
+        self._stream_identity: tuple[int, int] | None = None
+        self._selected_identity: tuple[int, int] | None = None
         self._select_root()
         if self.active_root is not None:
             self.active_path = self._latest_log_for_date(self.now().date())
@@ -223,9 +227,17 @@ class SupportLogWriter:
             local_day = current.date()
             encoded_length = len(line.encode("utf-8"))
             path = self._path_for_write(local_day, encoded_length)
-            with path.open("a", encoding="utf-8", newline="") as stream:
-                stream.write(line)
-                stream.flush()
+            if (
+                self._stream is None or self._stream_path != path
+                or self._stream_identity != self._selected_identity
+            ):
+                self._close_stream()
+                self._stream = path.open("a", encoding="utf-8", newline="")
+                self._stream_path = path
+                opened = os.fstat(self._stream.fileno())
+                self._stream_identity = (opened.st_dev, opened.st_ino)
+            self._stream.write(line)
+            self._stream.flush()
             self.active_path = path
             if self._active_date != local_day:
                 self._active_date = local_day
@@ -236,6 +248,7 @@ class SupportLogWriter:
             self._switch_to_fallback()
 
     def _switch_to_fallback(self) -> None:
+        self._close_stream()
         if self.fallback_active:
             self.active_root = None
             self.active_path = None
@@ -264,11 +277,15 @@ class SupportLogWriter:
         )
         path = candidates[-1] if candidates else self._part_path(day_text, 1)
         try:
-            current_size = path.stat().st_size
+            selected = path.stat()
+            current_size = selected.st_size
+            self._selected_identity = (selected.st_dev, selected.st_ino)
         except FileNotFoundError:
             current_size = 0
+            self._selected_identity = None
         if current_size and current_size + encoded_length > self.max_file_bytes:
             path = self._part_path(day_text, self._part_number(path) + 1)
+            self._selected_identity = None
         return path
 
     def _latest_log_for_date(self, local_day: date) -> Path | None:
@@ -363,11 +380,30 @@ class SupportLogWriter:
         finally:
             temporary.unlink(missing_ok=True)
 
-    def flush(self) -> None:
-        """Writes are flushed per event; retained for the service contract."""
+    def flush(self) -> bool:
+        """Flush the active handle on the logging worker, including export barriers."""
+        if self._stream is not None:
+            try:
+                self._stream.flush()
+            except Exception as error:
+                self.last_error = "Support-log flush failed: %s" % redact_path(error)
+                self._switch_to_fallback()
+                return False
+        return True
+
+    def _close_stream(self) -> None:
+        stream, self._stream = self._stream, None
+        self._stream_path = None
+        self._stream_identity = None
+        if stream is not None:
+            try:
+                stream.close()
+            except Exception as error:
+                self.last_error += "; support-log close failed: %s" % redact_path(error)
 
     def close(self) -> None:
         self._closed = True
+        self._close_stream()
 
 
 __all__ = [

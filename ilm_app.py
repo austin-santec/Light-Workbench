@@ -12624,7 +12624,13 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
         )
         if not selected:
             return
-        self.support_logger.flush(2.0)
+        if not self.support_logger.flush(2.0):
+            QMessageBox.warning(
+                self, "Could not flush support logs",
+                "The support logs could not be flushed before export. "
+                "Check Help > Support Logs > Logging Status, then retry export.",
+            )
+            return
         try:
             try:
                 dependency_report = collect_dependency_report().as_text()

@@ -4,6 +4,23 @@
 
 ### Unit tests
 
+Persistent logging checks in `tests/test_support_logging.py` use temporary
+folders, injected streams and synchronized fake writers. Cover one append open
+across repeated events, immediate readability/per-event flush, size/date rotation
+and old-handle release before compression, open/write/flush/close failures,
+fallback/memory behavior, same-thread write/flush/final-close ownership, and
+bounded shutdown with a full queue/blocked write. Verify one size scan per
+status request and fresh totals after external inactive-file deletion.
+`tests/test_support_bundle.py` verifies active-file export after a successful
+barrier and matching manifest hashes; `tests/test_support_logs_ui.py` verifies
+that a failed/timed-out flush warns without creating a bundle. Preserve existing
+redaction, raw evidence, event ordering and overflow reporting.
+Before packaged deployment, check continuous logging, rollover, support export,
+unavailable primary/fallback locations, the size-warning/status display and
+normal close on a target workstation. A flush is not a guarantee against power
+loss or native process termination; no acquisition-speed gain is inferred from
+temporary-file benchmarks.
+
 `tests/test_reading_table.py` uses offscreen Qt and in-memory runs to cover
 zero full-table rebuilds/column resizes during repeated provisional readings,
 stable cell identities/selection/scroll, filtered pending-channel transitions,

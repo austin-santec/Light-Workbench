@@ -123,6 +123,12 @@ live in `infrastructure/`. Hardware adapters publish structured events but do
 not know where logs are stored. UI code starts semantic events and exposes
 status/export actions. Logging is best effort and may never become a hardware,
 measurement, or persistence dependency.
+The logging worker retains the active append handle and flushes each event.
+It owns export flush barriers and final close; bounded shutdown leaves an
+in-flight write with its owner until queued work drains. File rotation/date/
+identity changes and fallback replace the retained handle. Status derives total
+size and its over-limit flag from one scan. See SUPPORT_LOGGING for durability,
+fallback and export-failure limits; database monitoring is unchanged.
 
 `application/hardware_planning.py` contains the pure channel-selection rules
 for hardware runs. It converts UI selections into a `HardwareRunPlan` before

@@ -29,6 +29,12 @@ from domain.support_events import (
 from infrastructure.support_log_writer import SupportLogWriter
 
 
+@dataclass
+class _FlushRequest:
+    completed: threading.Event
+    succeeded: bool = False
+
+
 @dataclass(frozen=True)
 class SupportLoggingStatus:
     """Snapshot displayed by the Logging Status dialog."""
@@ -201,23 +207,34 @@ class SupportLoggingService:
                 return False
 
     def _listen(self) -> None:
-        while True:
-            item = self._queue.get()
-            try:
-                if item is self._STOP:
+        try:
+            while True:
+                item = self._queue.get()
+                try:
+                    if item is self._STOP:
+                        return
+                    if isinstance(item, _FlushRequest):
+                        try:
+                            item.succeeded = self.writer.flush() is not False
+                        finally:
+                            item.completed.set()
+                    else:
+                        self._write_dropped_event_if_needed()
+                        self.writer.write(item.to_dict())
+                except Exception:
+                    # Logging failure cannot terminate production operations.
+                    pass
+                finally:
+                    self._queue.task_done()
+                # A bounded shutdown may find the queue full and cannot add STOP.
+                if self._closed and self._queue.empty():
                     return
-                if isinstance(item, tuple) and item[0] == "flush":
-                    self.writer.flush()
-                    item[1].set()
-                    continue
-                self._write_dropped_event_if_needed()
-                self.writer.write(item.to_dict())
+        finally:
+            # The owner closes its handle after in-flight writes, never the GUI.
+            try:
+                self.writer.close()
             except Exception:
-                # The listener is the final safety boundary. Logging failures
-                # cannot be allowed to terminate the queue consumer.
-                continue
-            finally:
-                self._queue.task_done()
+                pass
 
     def _write_dropped_event_if_needed(self) -> None:
         with self._drop_lock:
@@ -302,12 +319,15 @@ class SupportLoggingService:
     def flush(self, timeout: float = 2.0) -> bool:
         if self._closed:
             return True
-        marker = threading.Event()
+        request = _FlushRequest(threading.Event())
         deadline = time.monotonic() + max(0.0, timeout)
         while time.monotonic() < deadline:
             try:
-                self._queue.put_nowait(("flush", marker))
-                return marker.wait(max(0.0, deadline - time.monotonic()))
+                self._queue.put_nowait(request)
+                return (
+                    request.completed.wait(max(0.0, deadline - time.monotonic()))
+                    and request.succeeded
+                )
             except queue.Full:
                 time.sleep(0.01)
         return False
@@ -321,15 +341,16 @@ class SupportLoggingService:
         try:
             self._queue.put_nowait(self._STOP)
         except queue.Full:
-            return
+            pass  # The listener exits after draining the existing queue.
         self._listener.join(timeout=max(0.1, timeout * 0.4))
-        self.writer.close()
 
     def status(self) -> SupportLoggingStatus:
         active_root = self.writer.active_root
         active_path = self.writer.active_path
         with self._drop_lock:
             dropped = self._dropped_count
+        total_size_bytes = getattr(self.writer, "total_size_bytes", 0)
+        max_total_bytes = getattr(self.writer, "max_total_bytes", SUPPORT_LOG_MAX_TOTAL_BYTES)
         return SupportLoggingStatus(
             healthy=self.writer.healthy,
             active_folder=str(active_root or self.writer.preferred_root),
@@ -341,11 +362,11 @@ class SupportLoggingService:
             last_writer_error=self.writer.last_error,
             retention_days=SUPPORT_LOG_RETENTION_DAYS,
             max_file_bytes=SUPPORT_LOG_MAX_FILE_BYTES,
-            max_total_bytes=SUPPORT_LOG_MAX_TOTAL_BYTES,
+            max_total_bytes=max_total_bytes,
             fallback_active=self.writer.fallback_active,
             memory_event_count=len(self.writer.memory_events),
-            total_size_bytes=getattr(self.writer, "total_size_bytes", 0),
-            over_size_limit=getattr(self.writer, "over_size_limit", False),
+            total_size_bytes=total_size_bytes,
+            over_size_limit=total_size_bytes > max_total_bytes,
         )
 
 

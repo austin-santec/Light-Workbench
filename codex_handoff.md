@@ -196,6 +196,65 @@ observations. [TESTING_AND_RELEASE](docs/TESTING_AND_RELEASE.md) owns procedures
 
 ## Recent Implementation Records
 
+### 2026-12-04 — Efficiency chunk 3: support-log I/O (uncommitted against `ad49588`)
+
+- **Approval/scope:** user requested the next chunk after committing chunk 2.
+  Implemented persistent log handles and single-scan size status. Chunk 4
+  (lighter database monitoring) was not started. No build/commit requested.
+- **Implemented:** `infrastructure/support_log_writer.py` retains the active
+  JSONL append handle and still flushes every event. Existing path/size selection
+  supplies file identity; a path/date/identity change replaces the handle.
+  Rotation and fallback close the previous handle; midnight maintenance closes
+  old active handles before compression. Open/write/flush/close errors remain
+  isolated, with existing fallback/bounded-memory handling and diagnostic state.
+  No batching window, event suppression, raw-data reduction, schema/redaction
+  changes, retention-policy changes or automatic deletion were introduced.
+- **Lifecycle/export:** `application/support_logging.py` retains handle ownership
+  on the logging thread through explicit flush and final close. Bounded shutdown
+  does not close a file from the GUI during an in-flight write. If a full queue
+  prevents adding STOP, the listener closes after draining. Flush barriers now
+  return actual completion/failure rather than merely processing a marker;
+  legacy test/adaptor flush methods returning None remain successful. Support
+  export in `ilm_app.py` checks the barrier and creates no ZIP on failure/timeout,
+  directing the operator to Logging Status and retry. A successful barrier covers
+  preceding queued events, not all concurrent/future events or recovery of prior
+  memory-only failures. Forced termination/power-loss limits remain unchanged.
+- **Status:** total managed-log size is read once per status request. The
+  over-limit flag and displayed threshold use that total and the writer's
+  actual configured limit. The warning interval remains unchanged; totals are
+  not persistently cached, so inactive-file deletion is detected next time.
+- **Automated verified:** Python 3.11 x86, temporary directories, fake streams,
+  synchronized writers and offscreen Qt. Focused logging/bundle/UI/main-window
+  suite: **164 tests OK**, 5.559 s. Full
+  `python -B -m unittest discover -s tests`: **1,031 tests OK, 13 SQL integration
+  skips**, 19.837 s. Final focused
+  `python -B -m unittest tests.test_support_logging tests.test_support_bundle
+  tests.test_support_logs_ui`: **40 tests OK**, 0.540 s. Fifteen new cases cover
+  one append open/multiple immediately readable events, per-event flush, size/
+  date rotation/compression, open/write/flush/close errors, fallback/memory,
+  same-thread ownership, blocked/full-queue shutdown, flush failure propagation,
+  one size scan with deletion detection, active-file bundle content/hash and
+  export rejection on a failed barrier. Existing writer fixtures now close
+  persistent resources before temporary-directory cleanup. Initial new-test
+  assertions were corrected to retain the expected overflow diagnostic and
+  include the fake Logging Status fallback field. Six changed Python modules
+  passed syntax compilation without bytecode; documentation references exist;
+  `git diff --check` passed.
+- **Measured, limited scope:** isolated temporary local-disk benchmark, five
+  batches of 200 synthetic events after warm-up: median **1.3901 ms/event** for
+  the committed baseline writer versus **0.9435 ms/event** with persistent
+  handles, retaining per-event flush. No helper/artifact was left in the repo.
+  This does not measure acquisition speed, SQL latency or deployed workstation
+  performance, and no real support logs were modified for the benchmark.
+- **Documentation:** PROGRAM_DESIGN, SUPPORT_LOGGING and TESTING_AND_RELEASE
+  describe ownership, flush/export boundaries and release checks. No generated
+  output, database schema/data, hardware commands/timing or monitor code changed.
+- **Manual verification pending:** qualify continuous logging, rollover,
+  unavailable destinations, support export/status and clean shutdown in the
+  packaged target application. No real hardware/SQL operations, target visual
+  walkthrough, build or commit performed. **Next:** report chunk 3 implemented
+  and wait for user direction before chunk 4.
+
 ### 2026-12-03 — Efficiency chunk 2: coordinated CLI metadata (uncommitted against `ef75b80`)
 
 - **Approval/scope:** user requested the next chunk after committing chunk 1.
