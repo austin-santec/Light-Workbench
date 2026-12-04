@@ -482,6 +482,10 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\domain\\switch_firmware.py',
    'PYMODULE'),
+  ('domain.switch_metadata',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\domain\\switch_metadata.py',
+   'PYMODULE'),
   ('domain.timing',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\domain\\timing.py',
@@ -1689,6 +1693,10 @@
   ('ui.reading_history',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\ui\\reading_history.py',
+   'PYMODULE'),
+  ('ui.reading_table',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\ui\\reading_table.py',
    'PYMODULE'),
   ('ui.red_light_test',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
