@@ -554,6 +554,18 @@ analysis/replacement/run-information area. This is a presentation-only
 arrangement; the existing widgets and workflow callbacks remain the source of
 behavior.
 
+`ui/reading_table.py` owns in-place publication of readings-table cells and
+same-run view state. Repeated provisional samples refresh only the already
+rendered pending row; they do not rebuild accepted rows, reclassify all channels,
+or resize columns. Channel transitions may change filtered membership and use a
+full refresh, as do saves, loads, filter/comparison changes and other accepted-
+data updates. Full refreshes reuse existing cells, preserve visible selection by
+logical channel and scroll position for the same run, and resize columns only
+when displayed text or structure changes. Pending values remain placeholders;
+temporary measurements are shown in Current Readings and become accepted table
+values only through the existing save workflow. Clear Workspace resets the
+presenter's run/row bindings. This layer performs no hardware or database I/O.
+
 `File > Clear Workspace...` is an in-memory unload boundary. It resets the
 loaded run context, setup form, pending reading state, table, comparison,
 analysis, and run-specific controls to their startup presentation without

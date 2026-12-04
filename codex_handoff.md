@@ -196,6 +196,56 @@ observations. [TESTING_AND_RELEASE](docs/TESTING_AND_RELEASE.md) owns procedures
 
 ## Recent Implementation Records
 
+### 2026-12-03 — Efficiency chunk 1: live readings table (uncommitted against `e4b21cb`)
+
+- **Approval/scope:** user approved the four-chunk efficiency proposal and
+  explicitly requested only chunk 1, with a report before further work. CLI/IP
+  coordination, firmware caching, logging and database-monitor changes remain
+  future chunks; none were started here.
+- **Implemented:** `ui/reading_table.py` owns immutable display rows, in-place
+  cell updates, pending-row bindings, same-run selection by logical channel,
+  scroll retention and content-driven column sizing. `ilm_app.py` resolves
+  filters/criteria/comparison values and delegates rendering. Repeated
+  provisional samples update only the existing pending row (normally no cell
+  contents change); no full-table render, reclassification, cell replacement,
+  row-count reset or column resize occurs. Channel transitions may change
+  filtered membership and perform a full refresh; saves, loads and other
+  accepted-data/filter/comparison changes retain their full-refresh boundaries.
+  Full refreshes reuse cells, reset obsolete failure brushes, retain same-run
+  view state and resize only for changed text/structure. Clear Workspace resets
+  row/run bindings. Pending table values remain placeholders, and committed
+  values still arrive through the existing acceptance workflow. No acquisition,
+  hardware timing, SQL/data schema or persistence-handshake behavior changed.
+- **Automated verified:** Python 3.11 x86/offscreen Qt with in-memory runs:
+  `python -B -m unittest tests.test_reading_table tests.test_ilm_app
+  tests.test_idle_live`: **154 tests OK**, 6.901 s. Full
+  `python -B -m unittest discover -s tests`: **994 tests OK, 13 SQL integration
+  skips**, 21.017 s. Final focused rendering suite: **7 tests OK**, 0.351 s.
+  Coverage includes item/selection/scroll retention, zero rebuild/resize during
+  repeated samples, filter transitions, comparisons, MM headers, light/dark
+  failure-brush reset, accepted-value publication, unchanged-content sizing and
+  clear/new-run invalidation. Four changed/new Python modules passed syntax
+  compilation without bytecode; documentation module/test references exist;
+  `git diff --check` passed. Optional Black is unavailable and was not installed.
+- **Measured, limited scope:** a temporary in-memory benchmark compared the
+  committed baseline refresh function with the new pending-row path for 48
+  rows, five batches of 50 updates after warm-up. Median table-only time was
+  **1.6947 ms/update baseline versus 0.0114 ms/update incremental**. No physical
+  acquisition, SQL, visible painting or target-workstation latency was measured.
+  An initial benchmark attempt failed decoding Git output with the Windows
+  default encoding; explicit UTF-8 corrected it. Initial new-test failures
+  exposed out-of-range comparison cells without a comparison and a fixture
+  missing its channel-routing notification; both were corrected before the
+  passing checks. No benchmark helper/artifact was left in the repository.
+- **Documentation:** PROGRAM_DESIGN, PROJECT_LAYOUT and TESTING_AND_RELEASE
+  describe the presenter and verification boundaries. No operator action or
+  guide change was needed.
+- **Manual verification pending:** no real hardware/SQL, packaged build,
+  target-display visual walkthrough or commit performed. Qualify live updates,
+  accepted writes/retests, filtered/comparison views, scrolling and selection
+  in both themes/scaling on the deployed application. **Next:** report chunk 1
+  implemented and wait for the user's direction before chunk 2.
+
 ### 2026-12-03 — Start-and-save band verification (uncommitted against `9dfa63d`)
 
 - **Approval/evidence:** user approved checking at start/continue/retest and

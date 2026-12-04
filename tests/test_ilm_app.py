@@ -3410,6 +3410,9 @@ class MainWindowTests(unittest.TestCase):
             recorder.save.assert_called()
             self.assertEqual(worker_calls, ["write"])
             window.scroll_to_channel.assert_called_once_with(7)
+            self.assertEqual(window.table.item(0, 1).text(), "1.2000")
+            self.assertEqual(window.table.item(0, 2).text(), "1.3000")
+            self.assertEqual(window.table.item(0, 3).text(), "Pass")
         finally:
             window.close()
 

@@ -24,6 +24,11 @@ main-window presentation and foreground pause/resume. Reads execute through
 `application/hardware_connection.py`, sharing its existing exclusive leases
 and hardware executor. Preview has no persistence boundary.
 
+Readings-table publication: `ui/reading_table.py` owns in-place cells,
+pending-row updates, view-state restoration and content-driven sizing.
+`ilm_app.py` resolves records, criteria, filters and comparison display values;
+the presenter never acquires hardware or writes measurements.
+
 ```text
 ilm_app.py, ILMReadLoss.py       Application entry points
 application/                     Workflow controllers, persistent hardware ownership/leases, measurement workers, support logging, run-start preflight/planning boundaries, and diagnostic tracing

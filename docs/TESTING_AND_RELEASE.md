@@ -4,6 +4,18 @@
 
 ### Unit tests
 
+`tests/test_reading_table.py` uses offscreen Qt and in-memory runs to cover
+zero full-table rebuilds/column resizes during repeated provisional readings,
+stable cell identities/selection/scroll, filtered pending-channel transitions,
+comparison columns, SM/MM headers, failure-brush reset and Clear Workspace.
+Accepted-reading publication is also checked in the existing main-window write
+test. Repeating a full refresh without content/structure changes must not resize
+columns. These checks establish rendering operations, not real acquisition speed.
+Before release, inspect live updates, saves/retests, filtered/comparison views,
+selection and scrolling in both themes and target display scaling. Verify the
+pending placeholders remain distinct from accepted values and column widths
+stay stable during live updates. Packaged/manual behavior needs its own check.
+
 Desktop operator-session checks use fake startup dialogs, temporary QSettings,
 and memory repositories; they must not require SQL Server or hardware. Cover
 mandatory confirmation on each normal launch, blank initials/remembered station,

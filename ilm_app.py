@@ -235,6 +235,7 @@ from ui.switch_band import SwitchBandPanel
 from ui.switch_band_workflow import SwitchBandWorkflowMixin
 from ui.switch_firmware import SwitchFirmwareWorkflowMixin
 from ui.idle_live_workflow import IdleLiveWorkflowMixin
+from ui.reading_table import ReadingTablePresenter, ReadingTableRow
 from application.idle_live import IDLE_LIVE_OWNER
 from domain.support_events import SupportEventCategory, SupportLogLevel
 from config.app_config import DEFAULT_PATHS
@@ -2701,6 +2702,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.horizontalHeader().setStretchLastSection(True)
+        self.reading_table_presenter = ReadingTablePresenter(self.table)
         self._refresh_wavelength_mode_ui()
         table_panel_layout.addWidget(self.table)
 
@@ -3819,6 +3821,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
         wavelengths = self.measurement_configuration.opm_wavelengths_nm
         self.table.clearContents()
         self.table.setRowCount(0)
+        self.reading_table_presenter.reset()
         self.table.setColumnCount(4)
         self.table.setHorizontalHeaderLabels(
             [
@@ -9124,7 +9127,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
             self.demo_channel_label.setText(
                 "Invalid negative loss - check the reference or current connection"
             )
-        self.refresh_table()
+        self.refresh_pending_table_row()
         # In Live Write Mode the table may receive many readings before the
         # operator accepts one. Keep the operator's current scroll position
         # until Write IL commits the pending reading.
@@ -12317,6 +12320,16 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
             return over_1310 and over_1550
         return True
 
+    def refresh_pending_table_row(self) -> None:
+        """Keep repeated provisional samples out of the full-table refresh path."""
+        if self.run_data is None:
+            return
+        if not self.reading_table_presenter.update_pending(
+            self.run_data, self.hardware_pending_channel
+        ):
+            # A channel transition can change filtered membership or add a row.
+            self.refresh_table()
+
     def refresh_table(self):
         if self.run_data is None:
             return
@@ -12353,8 +12366,6 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                     "%s %d nm IL (dB)" % (run_label, wavelengths[1]),
                 ]
             )
-        self.table.setColumnCount(len(headers))
-        self.table.setHorizontalHeaderLabels(headers)
         records = list(self.run_data.measurements)
         pending_channel = self.hardware_pending_channel
         records = [
@@ -12383,22 +12394,17 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                 )
             )
         self.displayed_records = records
-        self.table.setRowCount(len(records))
-        for row_index, record in enumerate(records):
+        rows = []
+        for record in records:
             is_pending = record.channel == self.hardware_pending_channel
-            comparison_display_values = comparison_values(
-                comparison_records,
-                record.channel,
-                wavelengths=wavelengths,
+            comparison_display_values = (
+                comparison_values(comparison_records, record.channel, wavelengths=wavelengths)
+                if self.comparison_run_data is not None else ()
             )
             if is_pending:
                 values = [str(record.channel), "-", "-", "Taking measurement"]
                 values.extend(comparison_display_values)
-                for column, value in enumerate(values):
-                    item = QTableWidgetItem(value)
-                    if column == 0:
-                        item.setTextAlignment(Qt.AlignCenter)
-                    self.table.setItem(row_index, column, item)
+                rows.append(ReadingTableRow(record.channel, tuple(values)))
                 continue
             flagged = False
             if profile is None:
@@ -12426,16 +12432,12 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                 status,
             ]
             values.extend(comparison_display_values)
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                if column == 0:
-                    item.setTextAlignment(Qt.AlignCenter)
-                if flagged and column < 4:
-                    item.setBackground(DARK_DANGER if self.dark_mode_enabled else DANGER)
-                    if self.dark_mode_enabled:
-                        item.setForeground(DARK_DANGER_TEXT)
-                self.table.setItem(row_index, column, item)
-        self.table.resizeColumnsToContents()
+            rows.append(ReadingTableRow(record.channel, tuple(values), flagged))
+        self.reading_table_presenter.refresh(
+            self.run_data, headers, rows, pending_channel,
+            DARK_DANGER if self.dark_mode_enabled else DANGER,
+            DARK_DANGER_TEXT if self.dark_mode_enabled else None,
+        )
 
     def select_over_limit(self):
         if self.run_data is None:
