@@ -93,10 +93,23 @@ Technical details recorded in local support logs exclude credentials and full
 connection strings.
 
 The desktop health indicator uses the same validated settings and connection
-factory for an independent read-only preflight shortly after startup and about
-once per minute. Each probe opens and deterministically closes a short-lived
-connection; no transaction, connection, or readiness result is retained as an
-authorization for later work. The indicator says `Ready`, rather than
+factory for a full read-only schema preflight shortly after startup and on a
+manual recheck. Routine checks, about once per minute, use `SELECT DB_NAME()`
+to confirm connectivity to the configured database without discovering migration
+files or validating migration history. After a failure, a successful connectivity
+probe is followed by full preflight in the same serialized background task;
+the indicator cannot return to Ready until full verification succeeds. A failed
+connectivity probe does not trigger an additional schema query.
+
+Snapshots and tooltips keep latest connectivity evidence separate from the last
+completed schema verification. A successful operation or lightweight query cannot
+clear a known schema failure. Failed schema evidence remains available even if a
+later network failure occurs. This advisory evidence never authorizes later work;
+schema changes between full checks are detected at the existing authoritative
+operation boundaries or the next manual/full check, not by the lightweight query.
+Each probe deterministically closes its short-lived resources. Only one monitor
+task runs at a time; overlapping manual requests coalesce into a subsequent full
+check. The indicator says `Ready`, rather than
 `Connected`, because it reports the most recently verified availability. A
 green indicator does not bypass the normal preflight or transaction boundary
 of a load, start, write, or reporting operation. Closing a successful probe

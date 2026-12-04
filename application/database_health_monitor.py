@@ -16,6 +16,7 @@ from infrastructure.database.connection import (
     DatabaseErrorCategory,
     classify_database_exception,
 )
+from infrastructure.database.preflight import DatabaseConnectivityResult
 
 
 DATABASE_HEALTH_INTERVAL_MS = 60_000
@@ -44,6 +45,12 @@ class DatabaseHealthSnapshot:
     expected_schema_version: int | None = None
     error_category: str = ""
     message: str = ""
+    connectivity_checked_at_utc: datetime | None = None
+    connected: bool | None = None
+    schema_checked_at_utc: datetime | None = None
+    schema_ready: bool | None = None
+    schema_error_category: str = ""
+    schema_message: str = ""
 
 
 def _run_daemon(task: Callable[[], None]):
@@ -69,6 +76,7 @@ class DatabaseHealthMonitor(QObject):
         *,
         enabled: bool,
         probe: Callable[[], object] | None,
+        connectivity_probe: Callable[[], object] | None = None,
         support_logger=None,
         interval_ms: int = DATABASE_HEALTH_INTERVAL_MS,
         task_runner: Callable[[Callable[[], None]], object] | None = None,
@@ -78,6 +86,8 @@ class DatabaseHealthMonitor(QObject):
         super().__init__(parent)
         self.enabled = bool(enabled and probe is not None)
         self._probe = probe
+        self._connectivity_probe = connectivity_probe
+        self._requires_full_check = True
         self._support_logger = support_logger
         self._task_runner = task_runner or _run_daemon
         self._now = now or (lambda: datetime.now(timezone.utc))
@@ -153,18 +163,23 @@ class DatabaseHealthMonitor(QObject):
         self._generation += 1
         generation = self._generation
         operation_revision = self._operation_revision
+        requires_full_check = self._requires_full_check
         self._record_request(source, coalesced=False)
         self._publish(
             replace(
                 self._snapshot,
-                state=DatabaseHealthState.CHECKING,
-                message="Checking database availability.",
-                error_category="",
+                state=(
+                    DatabaseHealthState.UNAVAILABLE
+                    if self._stable_state == DatabaseHealthState.UNAVAILABLE
+                    else DatabaseHealthState.CHECKING
+                ),
             )
         )
         try:
             self._task_runner(
-                lambda: self._execute_probe(generation, operation_revision, source)
+                lambda: self._execute_probe(
+                    generation, operation_revision, source, requires_full_check
+                )
             )
         except Exception as error:
             self._complete_runner_failure(generation, operation_revision, source, error)
@@ -179,25 +194,17 @@ class DatabaseHealthMonitor(QObject):
         self._apply_result(result, "operation")
 
     def report_operation_ready(self) -> None:
-        """Record that a real database workflow completed successfully."""
+        """Record connectivity, retaining any requirement for full verification."""
 
         if self._stopped or not self.enabled:
             return
         self._operation_revision += 1
-        checked_at = self._utc_now()
-        previous = self._stable_state
-        snapshot = replace(
-            self._snapshot,
-            state=DatabaseHealthState.READY,
-            checked_at_utc=checked_at,
-            last_success_at_utc=checked_at,
-            elapsed_ms=None,
-            error_category="",
-            message="A database operation completed successfully.",
+        self._apply_result(
+            DatabaseConnectivityResult(
+                True, operator_message="A database operation completed successfully."
+            ),
+            "operation",
         )
-        self._stable_state = DatabaseHealthState.READY
-        self._publish(snapshot)
-        self._record_state_change(previous, DatabaseHealthState.READY, "operation")
 
     def stop(self) -> None:
         """Stop scheduling work and ignore any late daemon-probe result."""
@@ -222,11 +229,31 @@ class DatabaseHealthMonitor(QObject):
         generation: int,
         operation_revision: int,
         source: str,
+        requires_full_check: bool,
     ) -> None:
+        if self._stopped:
+            return
+        connectivity_only = source == "periodic" and self._connectivity_probe is not None
         try:
-            result = self._probe()
+            result = self._connectivity_probe() if connectivity_only else self._probe()
+            if (
+                connectivity_only
+                and isinstance(result, DatabaseConnectivityResult)
+                and result.connected
+                and requires_full_check
+                and not self._stopped
+                and operation_revision == self._operation_revision
+            ):
+                # Recovery remains one serialized background task. Connectivity
+                # alone must never turn an unverified/failed schema green.
+                connectivity_only = False
+                result = self._probe()
         except Exception as error:
             result = self._exception_result(error)
+            if connectivity_only:
+                result = DatabaseConnectivityResult(
+                    False, result.category, result.operator_message, result.elapsed_ms
+                )
         try:
             self._probe_finished.emit(
                 generation,
@@ -272,14 +299,23 @@ class DatabaseHealthMonitor(QObject):
             QTimer.singleShot(0, lambda: self.request_check(pending_source))
 
     def _apply_result(self, result, source: str) -> None:
-        ready = bool(getattr(result, "ready", False))
+        connectivity_only = isinstance(result, DatabaseConnectivityResult)
+        ready = (
+            result.connected and not self._requires_full_check
+            if connectivity_only
+            else bool(getattr(result, "ready", False))
+        )
         checked_at = self._utc_now()
         elapsed_ms = self._bounded_int(getattr(result, "elapsed_ms", None))
-        current_schema = self._bounded_int(
-            getattr(result, "current_schema_version", None)
+        current_schema = (
+            self._snapshot.current_schema_version
+            if connectivity_only
+            else self._bounded_int(getattr(result, "current_schema_version", None))
         )
-        expected_schema = self._bounded_int(
-            getattr(result, "expected_schema_version", None)
+        expected_schema = (
+            self._snapshot.expected_schema_version
+            if connectivity_only
+            else self._bounded_int(getattr(result, "expected_schema_version", None))
         )
         category = getattr(result, "category", None)
         category_value = getattr(category, "value", category) or ""
@@ -291,6 +327,32 @@ class DatabaseHealthMonitor(QObject):
                 else "The database is unavailable."
             )
         )
+        schema_checked_at = self._snapshot.schema_checked_at_utc
+        schema_ready = self._snapshot.schema_ready
+        schema_error_category = self._snapshot.schema_error_category
+        schema_message = self._snapshot.schema_message
+        schema_failure = str(category_value).startswith("schema_")
+        connected = result.connected if connectivity_only else ready or schema_failure
+        if not connectivity_only:
+            self._requires_full_check = not ready
+            if ready or schema_failure:
+                schema_checked_at = checked_at
+                schema_ready = ready
+                schema_error_category = "" if ready else str(category_value)[:80]
+                schema_message = "" if ready else message
+            else:
+                # A failed connection did not obtain new schema evidence.
+                current_schema = self._snapshot.current_schema_version
+        elif not result.connected:
+            self._requires_full_check = True
+        elif not ready:
+            # Preserve a known schema failure even after a successful operation.
+            category_value = schema_error_category
+            message = (
+                schema_message
+                if schema_ready is False
+                else "Connectivity succeeded; full schema verification is required."
+            )
         previous = self._stable_state
         state = (
             DatabaseHealthState.READY
@@ -308,6 +370,12 @@ class DatabaseHealthMonitor(QObject):
             expected_schema_version=expected_schema,
             error_category="" if ready else str(category_value)[:80],
             message=message,
+            connectivity_checked_at_utc=checked_at,
+            connected=connected,
+            schema_checked_at_utc=schema_checked_at,
+            schema_ready=schema_ready,
+            schema_error_category=schema_error_category,
+            schema_message=schema_message,
         )
         self._stable_state = state
         self._publish(snapshot)
@@ -323,7 +391,9 @@ class DatabaseHealthMonitor(QObject):
                 database_schema_version=current_schema,
                 database_expected_schema_version=expected_schema,
                 elapsed_ms=elapsed_ms,
-                details=message,
+                details=(
+                    "Connectivity only: " + message if connectivity_only else message
+                ),
             )
         self._record_state_change(previous, state, source)
 

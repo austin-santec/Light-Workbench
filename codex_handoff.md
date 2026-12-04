@@ -196,6 +196,48 @@ observations. [TESTING_AND_RELEASE](docs/TESTING_AND_RELEASE.md) owns procedures
 
 ## Recent Implementation Records
 
+### 2026-12-04 — Efficiency chunk 4: lightweight database monitoring (uncommitted against `dbcf766`)
+
+- **Approval/scope:** user requested the final efficiency chunk after committing
+  chunk 3. Routine monitoring now checks connectivity without repeatedly reading
+  migrations. No schema, database data, hardware, acquisition or write-boundary
+  changes; no build or commit performed.
+- **Implemented:** `infrastructure/database/preflight.py` exposes a distinct
+  connectivity-only result and bounded `SELECT DB_NAME()` probe. It verifies the
+  configured database identity, closes its cursor/connection, classifies failures
+  and returns no raw driver details. Diagnostics/runtime/workflow composition
+  inject separate full and lightweight probes; existing callers without a light
+  probe retain full checking. No connection opens eagerly during composition.
+- **Monitor/UI:** startup and manual rechecks use full schema preflight. Routine
+  checks use connectivity only; after any failure, reachable connectivity triggers
+  full verification in the same serialized background task before Ready returns.
+  An unsuccessful ping does not add another schema query. Snapshots/tooltips keep
+  connectivity and last completed schema verification separate. Known schema
+  failures survive pings, successful ordinary operations and later network errors.
+  Single-flight/coalesced manual checks, newer operation result precedence,
+  bounded background execution and nonblocking shutdown remain enforced.
+  Authoritative database-operation preflights are unchanged; the indicator is
+  advisory, and a ping cannot detect a schema change by itself.
+- **Automated verified:** Python 3.11 x86, injected probes/clocks/task runners,
+  fake DB-API connections and offscreen Qt. Focused monitor/preflight/settings/
+  main-window suite: **172 tests OK**, 5.335 s. Final
+  `python -B -m unittest discover -s tests`: **1,050 tests OK, 13 opt-in SQL
+  integration skips**, 19.750 s. Nineteen added cases cover lightweight query/
+  cleanup/timeouts/errors/identity, composition, full versus light scheduling,
+  recovery, schema failure preservation, timestamps, overlapping requests,
+  operation races and shutdown. An earlier focused run found the old expectation
+  that ordinary operation success could restore Ready without full verification;
+  that assertion now follows the approved recovery contract. Eleven changed
+  Python files passed syntax compilation without bytecode; `git diff --check`
+  passed. No migration files or generated artifacts changed.
+- **Documentation:** DATABASE_ARCHITECTURE, PROGRAM_DESIGN, DATABASE_ROADMAP and
+  TESTING_AND_RELEASE describe the check boundaries and remaining qualification.
+- **Manual verification pending:** controlled SQL startup, authentication/network
+  outage and recovery, schema incompatibility, manual recheck, target light/dark
+  presentation and close during a probe. No live SQL/hardware, target deployment
+  or latency benchmark was performed. All four approved efficiency chunks are
+  implemented; deployment acceptance remains pending. Await user direction.
+
 ### 2026-12-04 — Efficiency chunk 3: support-log I/O (uncommitted against `ad49588`)
 
 - **Approval/scope:** user requested the next chunk after committing chunk 2.

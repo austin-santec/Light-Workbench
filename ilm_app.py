@@ -875,6 +875,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
         database_health_probe=None,
         database_health_task_runner=None,
         operator_session: OperatorSession | None = None,
+        database_connectivity_probe=None,
     ):
         super().__init__()
         # The normal GUI entry point always supplies a confirmed session.
@@ -912,6 +913,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                 and database_health_probe is not None
             ),
             probe=database_health_probe,
+            connectivity_probe=database_connectivity_probe,
             support_logger=self.support_logger,
             task_runner=database_health_task_runner,
             parent=self,
@@ -12733,6 +12735,7 @@ def main():
         database_workflow=database_workflow,
         database_settings=database_workflow.database_settings,
         database_health_probe=database_workflow.check_health,
+        database_connectivity_probe=database_workflow.check_connectivity,
         operator_session=sign_in.identity,
     )
     window.showMaximized()

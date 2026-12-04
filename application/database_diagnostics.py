@@ -6,7 +6,9 @@ from config.database_config import DatabaseSettings
 from domain.support_events import SupportEventCategory, SupportLogLevel
 from infrastructure.database.connection import DatabaseConnectionFactory
 from infrastructure.database.preflight import (
+    DatabaseConnectivityResult,
     DatabasePreflightResult,
+    check_database_connectivity,
     check_database_preflight,
 )
 
@@ -23,6 +25,13 @@ class DatabaseDiagnosticsService:
         self._support_logger = support_logger
         self._factory_type = factory_type
         self._factory = factory
+
+    def check_connectivity(self, settings: DatabaseSettings) -> DatabaseConnectivityResult:
+        """Run the quiet connectivity-only probe without migration discovery."""
+
+        return check_database_connectivity(
+            self._factory if self._factory is not None else self._factory_type(settings)
+        )
 
     def check(
         self,

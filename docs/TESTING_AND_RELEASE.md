@@ -273,6 +273,21 @@ modal dialog. Release smoke testing must confirm that startup remains
 responsive and the packaged monitor uses short-lived connections with the
 same settings as normal database operations.
 
+Routine monitor probes must execute only the configured-database identity query,
+without migration-file discovery or migration-history reads. Fake connection/
+cursor tests verify command/connection timeouts, database identity, error
+classification, credential-safe results and deterministic cleanup. Injected
+monitor tests verify separate connectivity/schema timestamps, full startup/manual
+checks, full verification after connectivity recovery, preservation of known
+schema failures (including after an intervening network failure), coalesced
+manual requests during a ping, and newer operation results superseding late
+background responses. A successful ordinary operation alone cannot clear a
+failure or supply missing full verification. No SQL migration is needed.
+Before deployment, test cold startup, network/authentication outages and recovery,
+schema incompatibility, manual recheck and close during a probe on controlled
+test environments. Confirm routine checks do not re-read migration history;
+the indicator remains advisory and does not bypass operation readiness checks.
+
 Database configuration tests must cover the default Windows Authentication
 mode and explicit SQL-password mode. Use synthetic credentials only. Assert
 that SQL-password connection strings contain UID/PWD without

@@ -128,7 +128,7 @@ It owns export flush barriers and final close; bounded shutdown leaves an
 in-flight write with its owner until queued work drains. File rotation/date/
 identity changes and fallback replace the retained handle. Status derives total
 size and its over-limit flag from one scan. See SUPPORT_LOGGING for durability,
-fallback and export-failure limits; database monitoring is unchanged.
+fallback and export-failure limits.
 
 `application/hardware_planning.py` contains the pure channel-selection rules
 for hardware runs. It converts UI selections into a `HardwareRunPlan` before
@@ -351,8 +351,13 @@ creates a new context and therefore observes current database state.
 
 `application/database_health_monitor.py` owns the advisory database-health
 lifecycle. After the main window is ready it runs a short-lived schema
-preflight outside the Qt GUI thread, repeats approximately once per minute,
-and publishes immutable disabled/checking/ready/unavailable snapshots. The
+preflight outside the Qt GUI thread. Manual rechecks also perform full preflight;
+approximately once per minute, routine checks confirm the configured database
+identity without reading migrations/history. After a failure, successful
+connectivity is followed by full verification before Ready can return. Immutable
+disabled/checking/ready/unavailable snapshots track connectivity and last schema
+verification independently; known schema failures remain visible and successful
+ordinary operations do not establish schema compatibility. The
 compact top-row control in `ui/database_status.py` renders those snapshots and
 allows a manual recheck. Every probe closes its connection, may warm normal
 ODBC pooling, and never replaces the authoritative preflight performed by a
