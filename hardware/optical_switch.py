@@ -22,6 +22,7 @@ from hardware.santec_band import SantecBandClient
 from hardware.santec_firmware import SantecFirmwareClient
 from domain.switch_band import BandConnectionError, SwitchBandState
 from domain.switch_firmware import SwitchFirmwareInfo
+from domain.switch_metadata import SwitchMetadataResult
 from hardware.interfaces import LogicalChannelRouteResult
 
 
@@ -1177,6 +1178,33 @@ class SantecOpticalSwitch:
             if self.model != "OSX-150":
                 raise ValueError("CLI firmware queries are available only for OSX-150.")
             return self._firmware_client.query(self.get_ip_address())
+
+    def get_connection_metadata(self) -> SwitchMetadataResult:
+        """Read band and optional fw using one fresh IP for this operation only."""
+        with self._routing_lock:
+            self._require_connection()
+            if self.model != "OSX-150":
+                raise ValueError("CLI metadata is available only for OSX-150.")
+            address = ""
+            try:
+                address = self.get_ip_address()
+            except SwitchCommunicationError:
+                raise
+            except (OSError, ValueError, RuntimeError) as error:
+                return SwitchMetadataResult(
+                    band_error=BandConnectionError(address, str(error)),
+                    firmware_error=error,
+                )
+            band, band_error, firmware, firmware_error = None, None, None, None
+            try:
+                band = self._band_client.detect(address)
+            except (OSError, ValueError, RuntimeError) as error:
+                band_error = BandConnectionError(address, str(error))
+            try:
+                firmware = self._firmware_client.query(address)
+            except (OSError, ValueError, RuntimeError) as error:
+                firmware_error = error
+            return SwitchMetadataResult(band, band_error, firmware, firmware_error)
 
     def get_band_state(self) -> SwitchBandState:
         """Read the declared register capabilities without routing a channel."""

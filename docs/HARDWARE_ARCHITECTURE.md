@@ -230,7 +230,9 @@ Detection first reads `mems.dband`. Only an explicit unsupported/unrecognized
 register response permits trying the default-only interpretation of `mems.band`.
 A timeout, generic command error, binary read response, or invalid value does
 not identify an older board. Dual-register detection requires both valid reads.
-All operations obtain the current IP through the connected USB/VISA session,
+Each standalone operation obtains the current IP through the connected USB/VISA session;
+combined band/firmware metadata collection shares one fresh IP for that single
+operation, without caching an endpoint for later saves or routes. Operations
 hold the manager's exclusive switch lease and adapter routing lock, and execute
 away from the GUI thread. TCP/register failures preserve an otherwise usable
 USB connection; actual USB/VISA transport failures retain existing handling.
@@ -297,11 +299,30 @@ Multiline firmware reads wait through short packet gaps for a footer or peer
 EOF within the existing absolute response deadline. They do not finish at the
 first newline. Band idle-completion behavior remains unchanged.
 
-Connection-time observations are for display. Starting acquisition refreshes
-the observation and binds it to connection identity plus entered main-board
-and physical Switch serial. Workspace clear/load, setup change, reconnect or
-close cancels pending starts and invalidates binding. A failed query does not
-independently block a run or substitute stale firmware into its snapshot.
+Connection-time observations are reusable for the verified connection and
+confirmed setup. Starts/continuations/retests reuse the successful observation
+or failed attempt rather than sending fw again. The original queried_at_utc
+stays unchanged. An initially blank physical serial can bind to its first
+operator confirmation; changing an already-confirmed serial requires another
+observation. A user edit away and back invalidates the confirmed observation.
+Reconnect/explicit connection verification and Refresh Connected Firmware
+invalidate reuse; query failures remain nonblocking and do not substitute an
+older known observation. An assigned IP after an unset/unavailable address
+permits one recovery attempt. Clear/load/close cancel deferred starts and
+run-publication binding; an unchanged connection observation can remain visible.
+Main-board ID and IP never identify the physical switch automatically.
+
+The optional get_connection_metadata adapter capability reads one fresh IP,
+then independently attempts band detection and fw under the routing lock. The
+manager holds one switch lease and releases it before publishing either result.
+A fw failure cannot discard valid band evidence, and a band CLI failure need
+not discard valid fw. Actual USB/VISA transport failures retain connection-error
+handling. Explicit standalone refreshes, save-time verification and later
+physical-port routes still query fresh IPs. Duplicate automatic connection
+notifications coalesce; there is no periodic firmware polling or global IP cache.
+Start Run completes local validation/confirmation before requesting CLI work,
+then revalidates before persistence/acquisition. Deferred starts are bound to
+setup/reference/configuration state and cancel if that state changes.
 Database ownership/snapshots are described in DATABASE_ARCHITECTURE. Version or
 FW type does not infer band capability or change COC/analysis eligibility.
 

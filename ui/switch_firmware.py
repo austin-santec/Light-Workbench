@@ -29,7 +29,8 @@ class SwitchFirmwareDialog(QDialog):
         layout = QVBoxLayout(self)
         label = QLabel(
             "Connected-device observations are saved only when a new run confirms "
-            "the physical Switch serial. Refresh never updates a historical record."
+            "the physical Switch serial. The original Queried UTC is retained when "
+            "an observation is reused. Refresh never updates a historical record."
         )
         label.setWordWrap(True)
         layout.addWidget(label)
@@ -95,8 +96,12 @@ class SwitchFirmwareWorkflowMixin:
         self._firmware_generation = 0
         self._firmware_closed = False
         self._firmware_resume_pending = None
+        self._firmware_cache_binding = None
+        self._firmware_query_binding = None
+        self._firmware_attempt_address = ""
 
     def _cancel_pending_firmware_start(self):
+        self._cancel_hardware_start_intent()
         self._pending_firmware_start = None
         self._firmware_start_fresh = None
         self._firmware_observation_binding = None
@@ -112,13 +117,18 @@ class SwitchFirmwareWorkflowMixin:
             self._firmware_connection_key = key
             self._cancel_pending_firmware_start()
             self.switch_firmware_controller.reset()
-            if snapshot.connected and info.model == "OSX-150":
-                QTimer.singleShot(0, self.refresh_switch_firmware)
+            self._firmware_cache_binding = None
+            self._firmware_query_binding = None
+            self._firmware_attempt_address = ""
 
     def _firmware_after_band(self, *_args):
         controller = self.switch_firmware_controller
         address = self.switch_band_controller.address
-        if address and not unassigned_band_ip(address) and not controller.observation and not controller.error:
+        if (
+            address and not unassigned_band_ip(address) and controller.error
+            and address != self._firmware_attempt_address and not controller.busy
+        ):
+            # One retry after IP recovery; normal starts do not repeat a failed fw.
             QTimer.singleShot(0, self.refresh_switch_firmware)
 
     def _firmware_state_changed(self):
@@ -139,7 +149,46 @@ class SwitchFirmwareWorkflowMixin:
     def refresh_switch_firmware(self) -> None:
         if self._firmware_closed or not self._band_connected() or self._operator_session_busy():
             return
+        self._firmware_query_binding = self._firmware_binding()
+        self._firmware_attempt_address = self.switch_band_controller.address
         self.switch_firmware_controller.request()
+
+    def _firmware_cache_matches(self, binding) -> bool:
+        cached = self._firmware_cache_binding
+        return bool(
+            cached is not None and cached[:2] == binding[:2]
+            and (not cached[2] or cached[2] == binding[2])
+        )
+
+    def _firmware_physical_serial_edited(self, value: str) -> None:
+        cached = self._firmware_cache_binding
+        query = self._firmware_query_binding
+        confirmed = cached or query
+        if confirmed is not None and confirmed[2] and confirmed[2] != value.strip():
+            self._cancel_pending_firmware_start()
+            self._firmware_cache_binding = None
+            self._firmware_query_binding = None
+            self.switch_firmware_controller.reset()
+
+    def _request_band_detection(self) -> None:
+        """Use one lease/IP for band plus fw when a new observation is needed."""
+        band = self.switch_band_controller
+        firmware = self.switch_firmware_controller
+        if band.busy:
+            return
+        retry_after_unset_ip = bool(
+            firmware.error and (not band.address or unassigned_band_ip(band.address))
+        )
+        if firmware.busy or (
+            firmware.attempted and self._firmware_cache_matches(self._firmware_binding())
+            and not retry_after_unset_ip
+        ):
+            band.request()
+            return
+        self._firmware_query_binding = self._firmware_binding()
+        self._firmware_attempt_address = band.address
+        request_id = firmware.begin_request()
+        band.request(firmware_request_id=request_id)
 
     def show_switch_firmware(self) -> None:
         dialog = SwitchFirmwareDialog(self)
@@ -162,6 +211,16 @@ class SwitchFirmwareWorkflowMixin:
             self._firmware_observation_binding = None
             return True
         binding = self._firmware_binding()
+        controller = self.switch_firmware_controller
+        if (
+            not controller.busy and controller.attempted
+            and self._firmware_cache_matches(binding)
+        ):
+            # The first confirmed physical serial binds an unbound connection read.
+            self._firmware_cache_binding = binding
+            self._firmware_observation_binding = binding
+            self._firmware_resume_pending = None
+            return True
         if self._firmware_start_fresh == binding:
             self._firmware_start_fresh = None
             self._firmware_resume_pending = None
@@ -169,17 +228,29 @@ class SwitchFirmwareWorkflowMixin:
             return True
         if self.hardware_run_active:
             return False
-        controller = self.switch_firmware_controller
         self._pending_firmware_start = {
             "args": (channels, retest), "binding": binding,
-            "generation": self._firmware_generation, "query_again": controller.busy,
+            "generation": self._firmware_generation,
+            "query_again": bool(
+                controller.busy and self._firmware_query_binding is not None
+                and (
+                    self._firmware_query_binding[:2] != binding[:2]
+                    or bool(self._firmware_query_binding[2]
+                            and self._firmware_query_binding[2] != binding[2])
+                )
+            ),
         }
         if not controller.busy:
+            self._firmware_query_binding = binding
+            self._firmware_attempt_address = self.switch_band_controller.address
             controller.request()
         return False
 
     def _firmware_finished(self):
         controller = self.switch_firmware_controller
+        self._firmware_cache_binding = self._firmware_query_binding
+        self._firmware_query_binding = None
+        self._firmware_attempt_address = self.switch_band_controller.address
         self._record_support(
             SupportEventCategory.CONNECTION, "switch.firmware_query_completed",
             operator_initials=self._operator_initials(),
@@ -195,6 +266,7 @@ class SwitchFirmwareWorkflowMixin:
             return
         if pending["query_again"]:
             pending["query_again"] = False
+            self._firmware_query_binding = pending["binding"]
             controller.request()
             return
         self._pending_firmware_start = None

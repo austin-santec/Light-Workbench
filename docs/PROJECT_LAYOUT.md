@@ -17,6 +17,11 @@ collection: `application/switch_firmware.py`; read-only presentation and start
 binding: `ui/switch_firmware.py`. Band and fw clients share the bounded text/status
 transport in `hardware/santec_cli_transport.py`; `hardware/santec_firmware.py`
 exposes the fixed fw query. Migration 0008 adds nullable switch-level JSON.
+`domain/switch_metadata.py` models independent band/fw outcomes from a single
+operation. The optical-switch adapter shares one fresh IP within that operation;
+the manager and existing band/firmware controllers coordinate its request IDs.
+Connection/confirmed-serial binding and cached observation reuse remain in the
+firmware workflow, while the main window retains/cancels confirmed start intent.
 
 Automatic non-recording preview: `application/idle_live.py` owns scheduling,
 context generations and asynchronous handoff; `ui/idle_live_workflow.py` owns

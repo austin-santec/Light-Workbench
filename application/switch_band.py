@@ -35,7 +35,10 @@ class SwitchBandController(QObject):
         self.restart_required = False
         self.changed.emit()
 
-    def request(self, operation: str = "detect", value: int | None = None) -> None:
+    def request(
+        self, operation: str = "detect", value: int | None = None,
+        *, firmware_request_id: str | None = None,
+    ) -> None:
         if self.busy:
             return
         self.busy = True
@@ -46,7 +49,10 @@ class SwitchBandController(QObject):
             self.state = None
         self._request_id = uuid4().hex
         self.changed.emit()
-        self.manager.request_switch_band(self._request_id, operation, value)
+        if firmware_request_id is not None and operation == "detect":
+            self.manager.request_switch_metadata(self._request_id, firmware_request_id)
+        else:
+            self.manager.request_switch_band(self._request_id, operation, value)
 
     def _completed(self, request_id, operation, result, error):
         if request_id != self._request_id:

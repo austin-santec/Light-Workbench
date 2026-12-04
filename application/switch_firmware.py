@@ -16,6 +16,7 @@ class SwitchFirmwareController(QObject):
         self.observation = None
         self.error = ""
         self.busy = False
+        self.attempted = False
         self._request_id = None
         manager.switch_firmware_query_finished.connect(self._completed)
 
@@ -24,17 +25,25 @@ class SwitchFirmwareController(QObject):
         self.observation = None
         self.error = ""
         self.busy = False
+        self.attempted = False
         self.changed.emit()
 
     def request(self) -> None:
+        request_id = self.begin_request()
+        if request_id is not None:
+            self.manager.request_switch_firmware(request_id)
+
+    def begin_request(self) -> str | None:
+        """Reserve a request for standalone or coordinated collection."""
         if self.busy:
-            return
+            return None
         self.busy = True
+        self.attempted = True
         self.observation = None  # Failed refresh must not look like fresh evidence.
         self.error = ""
         self._request_id = uuid4().hex
         self.changed.emit()
-        self.manager.request_switch_firmware(self._request_id)
+        return self._request_id
 
     def _completed(self, operation_id, result, error):
         if operation_id != self._request_id:

@@ -28,6 +28,7 @@ class SwitchBandWorkflowMixin:
         self._band_issue = None
         self._band_workflow_closed = False
         self._band_start_generation = 0
+        self._connection_metadata_attempted_key = None
 
     def _cancel_pending_band_start(self):
         self._pending_band_start = None
@@ -51,8 +52,9 @@ class SwitchBandWorkflowMixin:
             self._band_connection_key = key
             self._cancel_pending_band_start()
             self.switch_band_controller.reset()
+            self._connection_metadata_attempted_key = None
             if snapshot.connected and info.model == "OSX-150":
-                QTimer.singleShot(0, self.refresh_switch_band)
+                QTimer.singleShot(0, self.refresh_connection_metadata)
         self._refresh_band_controls()
 
     def _band_connected(self):
@@ -79,7 +81,18 @@ class SwitchBandWorkflowMixin:
     def refresh_switch_band(self) -> None:
         if self._band_workflow_closed or not self._band_connected() or self._operator_session_busy():
             return
-        self.switch_band_controller.request()
+        self._request_band_detection()
+
+    def refresh_connection_metadata(self) -> None:
+        """Coalesce automatic collection scheduled by connection notifications."""
+        if (
+            self._band_workflow_closed or not self._band_connected()
+            or self._operator_session_busy()
+            or self._connection_metadata_attempted_key == self._band_connection_key
+        ):
+            return
+        self._connection_metadata_attempted_key = self._band_connection_key
+        self._request_band_detection()
 
     def change_switch_band(self) -> None:
         controller = self.switch_band_controller
@@ -117,7 +130,7 @@ class SwitchBandWorkflowMixin:
             dialog = BandReadinessDialog(controller.address, str(error), self)
             dialog.exec_()
             if dialog.choice == "retry":
-                controller.request()
+                self._request_band_detection()
                 return
             if dialog.choice == "manual":
                 controller.continue_manually()
@@ -126,7 +139,7 @@ class SwitchBandWorkflowMixin:
                     operator_initials=self._operator_initials(), status="manual",
                 )
             else:
-                self._pending_band_start = None
+                self._cancel_pending_band_start()
                 return
         elif operation == "default":
             if state.capability == "default_only":
@@ -191,7 +204,7 @@ class SwitchBandWorkflowMixin:
             return False
         self._pending_band_start = (channels, retest)
         if not controller.busy:
-            controller.request()
+            self._request_band_detection()
         return False
 
     def _band_mismatch_choice(self, expected, actual):

@@ -213,7 +213,10 @@ class FirmwareUiTests(unittest.TestCase):
         controller = window.switch_firmware_controller
         with patch.object(window, "_band_connected", return_value=True), patch.object(controller, "request") as request, patch(
             "ui.switch_firmware.QTimer.singleShot", side_effect=lambda delay, callback: callbacks.append(callback)
-        ), patch.object(window, "_start_hardware", side_effect=lambda **kwargs: snapshots.append(window._cli_firmware_for_new_run())):
+        ), patch.object(window, "_start_hardware", side_effect=lambda **kwargs: (
+            window._firmware_start_gate(None, False),
+            snapshots.append(window._cli_firmware_for_new_run()),
+        )):
             self.assertFalse(window._firmware_start_gate(None, False))
             controller.observation = info()
             window._firmware_finished()

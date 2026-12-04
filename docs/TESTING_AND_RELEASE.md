@@ -103,10 +103,23 @@ The repository contract also exercises nullable/preserved CLI JSON through the
 memory repository and opt-in SQL repository path. Migration integration tests
 check null defaults, JSON constraint and separation from SCPI firmware.
 
+`tests/test_cli_metadata_coordination.py` adds fake-only coverage for one fresh
+IP per combined band/fw operation, independent success/failure results, native
+executor ownership and lease cleanup, OSX-100 exclusion, and fresh IPs for later
+save-time checks/routes. Verify connection-bound firmware reuse with original
+timestamps, first physical-serial confirmation, changed identities, same-device
+verification, explicit refresh, failed-query suppression, IP recovery and joining
+an in-flight query without a second request. Local-start tests cover rejection
+and cancellation before CLI work, deferred confirmation reuse, changed-setup
+cancellation, final preflight and an in-memory run creation retaining the saved
+firmware snapshot and current-band write guard. These tests do not qualify real
+network, USB/VISA or SQL execution.
+
 Before deployment, apply migration 0008 to the target database using the normal
 administrator workflow; do not edit migrations 0001-0007. Run SQL checks only on
 the isolated integration database. Capture a real read-only fw reply on each
-supported board/firmware, then manually verify connection/start refresh, unset
+supported board/firmware, then manually verify connection collection and reuse,
+start/continue/retest band refresh, explicit firmware refresh, unset
 IP/Continue Without and query-failure operation, changing physical Switch serial,
 same-switch/new-main-board pairing, old-run reload after a firmware update and
 read-only Details/Refresh in both themes. Screenshot-based parser tests are not

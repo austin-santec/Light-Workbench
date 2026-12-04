@@ -884,6 +884,8 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
         self.current_run_workflow = None
         self._hardware_connection_operation_active = False
         self._hardware_identity_mismatch = False
+        self._hardware_start_intent = None
+        self._hardware_start_waiting = False
         self._connection_change_message = ""
         self._post_run_recommendation_prompt_workflow_id = None
         self._post_run_recommendation_prompted = False
@@ -1926,8 +1928,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
             and not results[HardwareCapability.OPTICAL_SWITCH]
             and self._band_connected()
         ):
-            QTimer.singleShot(0, self.refresh_switch_band)
-            QTimer.singleShot(0, self.refresh_switch_firmware)
+            QTimer.singleShot(0, self.refresh_connection_metadata)
 
     @staticmethod
     def _hardware_capability_label(capability):
@@ -2347,6 +2348,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
 
         hardware_setup_layout.addWidget(QLabel("Switch serial:"), 3, 0)
         self.hardware_switch_serial = QLineEdit()
+        self.hardware_switch_serial.textEdited.connect(self._firmware_physical_serial_edited)
         hardware_setup_layout.addWidget(self.hardware_switch_serial, 3, 1)
         hardware_setup_layout.addWidget(QLabel("Part number:"), 3, 2)
         self.hardware_part_number = QComboBox()
@@ -6413,116 +6415,146 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                 "Verify the hardware connection before starting this run."
             )
             return
-        if not self._band_start_gate(channels, retest):
-            return
-        if not self._firmware_start_gate(channels, retest):
-            return
         try:
+            self._hardware_start_waiting = False
             return self._start_hardware(channels=channels, retest=retest)
         finally:
             # A declined/blocked new-run start must not leave session values
             # displayed as if they belonged to the historical loaded run.
-            if self.operator_session is not None:
-                self._restore_operator_setup()
-            if self.run_data is not None:
-                self.hardware_operating_band.setCurrentText(
-                    self.run_data.metadata.get("Operating band", "O band")
-                )
+            if not self._hardware_start_waiting:
+                self._cancel_hardware_start_intent()
             self._refresh_band_controls()
 
-    def _start_hardware(self, channels=None, retest=False):
+    def _cancel_hardware_start_intent(self) -> None:
+        self._hardware_start_intent = None
+        self._hardware_start_waiting = False
+        if self.operator_session is not None:
+            self._restore_operator_setup()
+        if self.run_data is not None:
+            self.hardware_operating_band.setCurrentText(
+                self.run_data.metadata.get("Operating band", "O band")
+            )
+
+    def _hardware_start_signature(self):
+        metadata = self._current_hardware_identity()
+        metadata.pop("Operating band", None)  # Fresh detection may fill this field.
+        reference = self.reference_session.snapshot
+        return (
+            id(self.run_data), tuple(sorted(metadata.items())),
+            self.hardware_run_number.value(), self.hardware_run_purpose.currentData(),
+            self.hardware_channel_mode.currentText(), self.hardware_single_channel.value(),
+            self.hardware_channel_ranges.text(), self.manual_channel_order_checkbox.isChecked(),
+            self.measurement_configuration, self.active_timing_profile,
+            tuple(sorted((key, repr(profile.as_dict())) for key, profile in self.limit_profiles.items())),
+            self.operator_session, self.admin_session.is_active,
+            reference.snapshot_id if reference is not None else "",
+            self.reference_session.is_valid,
+        )
+
+    def _start_hardware(self, channels=None, retest=False, *, run_mode_override=None):
         if self._pending_timing_finish is not None:
             QMessageBox.warning(self, "Timing save pending", "Use Retry Timing Save before starting another test session.")
             return
         if self.hardware_run_active:
             return
-        selected_extra_only = self._is_extra_only_channel_mode()
-        run_mode = "new"
-        if not retest and self.run_data is not None:
-            run_mode = self.choose_hardware_run_mode()
-            if run_mode is None:
+        intent = self._hardware_start_intent
+        if intent is not None:
+            if intent["signature"] != self._hardware_start_signature():
+                self.statusBar().showMessage("Setup changed during hardware checks. Select Start Run again.")
                 return
-        if self.run_data is not None and (retest or run_mode == "continue"):
-            session_mode = self._choose_session_mismatch_mode()
-            if session_mode is None:
+            run_mode, retest, channels = intent["run_mode"], intent["retest"], intent["channels"]
+            selected_extra_only = self._is_extra_only_channel_mode()
+        else:
+            selected_extra_only = self._is_extra_only_channel_mode()
+            run_mode = run_mode_override or "new"
+            if not retest and self.run_data is not None and run_mode_override is None:
+                run_mode = self.choose_hardware_run_mode()
+                if run_mode is None:
+                    return
+            if self.run_data is not None and (retest or run_mode == "continue"):
+                session_mode = self._choose_session_mismatch_mode()
+                if session_mode is None:
+                    return
+                if session_mode == "new":
+                    if retest and channels:
+                        # A retest converted to a new run must keep its explicit
+                        # channel selection rather than becoming a full pass.
+                        self.hardware_channel_mode.setCurrentText(
+                            ChannelMode.SPECIFIC_CHANNELS.value
+                        )
+                        self.hardware_channel_ranges.setText(
+                            ", ".join(str(channel) for channel in channels)
+                        )
+                        selected_extra_only = False
+                    run_mode = "new"
+                    retest = False
+            selected_extra_only = self._is_extra_only_channel_mode()
+            if (
+                selected_extra_only
+                and run_mode == "continue"
+                and not self._loaded_run_is_extra_only()
+            ):
+                QMessageBox.warning(
+                    self,
+                    "Start a separate extra-only run",
+                    "Extra channels only is an independent run mode. Choose a new "
+                    "run number instead of continuing a front-panel run.",
+                )
                 return
-            if session_mode == "new":
-                if retest and channels:
-                    # A retest converted to a new run must keep its explicit
-                    # channel selection rather than becoming a full pass.
-                    self.hardware_channel_mode.setCurrentText(
-                        ChannelMode.SPECIFIC_CHANNELS.value
-                    )
-                    self.hardware_channel_ranges.setText(
-                        ", ".join(str(channel) for channel in channels)
-                    )
-                    selected_extra_only = False
-                run_mode = "new"
-                retest = False
-        band_preparation = self._prepare_band_run(run_mode, retest, channels)
-        if band_preparation is None:
-            return
-        run_mode, retest = band_preparation
-        selected_extra_only = self._is_extra_only_channel_mode()
-        if (
-            selected_extra_only
-            and run_mode == "continue"
-            and not self._loaded_run_is_extra_only()
-        ):
-            QMessageBox.warning(
-                self,
-                "Start a separate extra-only run",
-                "Extra channels only is an independent run mode. Choose a new "
-                "run number instead of continuing a front-panel run.",
+            if run_mode == "new" and not retest:
+                self._restore_station_session_default()
+            if not self._authorize_hardware_start(
+                retest=retest,
+                require_station_number=(
+                    self.database_workflow is not None
+                    and run_mode == "new"
+                    and not retest
+                ),
+            ):
+                return
+            if run_mode == "continue" and not self.confirm_existing_run_identity():
+                return
+            if run_mode == "new":
+                self._set_run_purpose_editable(True)
+            purpose = str(self.hardware_run_purpose.currentData() or "production")
+            confirmation_routing_method = self._extra_channel_routing_method_for_run(
+                run_mode
             )
-            return
-        if run_mode == "new" and not retest:
-            self._restore_station_session_default()
-        if not self._authorize_hardware_start(
-            retest=retest,
-            require_station_number=(
-                self.database_workflow is not None
-                and run_mode == "new"
-                and not retest
-            ),
-        ):
-            return
-        if run_mode == "continue" and not self.confirm_existing_run_identity():
-            return
-        if run_mode == "new":
-            self._set_run_purpose_editable(True)
-        purpose = str(self.hardware_run_purpose.currentData() or "production")
-        confirmation_routing_method = self._extra_channel_routing_method_for_run(
-            run_mode
-        )
-        confirmation_text = (
-            (
-                "This will create an extra-channel-only run using %s. Front-panel "
-                "channels will not be measured.\n\nRun purpose: %s\n\nStart "
-                "the hardware run?"
-                % (
-                    confirmation_routing_method.label,
-                    run_purpose_label(purpose),
+            confirmation_text = (
+                (
+                    "This will create an extra-channel-only run using %s. Front-panel "
+                    "channels will not be measured.\n\nRun purpose: %s\n\nStart "
+                    "the hardware run?"
+                    % (
+                        confirmation_routing_method.label,
+                        run_purpose_label(purpose),
+                    )
+                )
+                if selected_extra_only
+                else (
+                    "This will use the connected measurement hardware and optical "
+                    "switch, and it will move the switch.\n\nRun purpose: %s\n\n"
+                    "Start the hardware run?"
+                    % run_purpose_label(purpose)
                 )
             )
-            if selected_extra_only
-            else (
-                "This will use the connected measurement hardware and optical "
-                "switch, and it will move the switch.\n\nRun purpose: %s\n\n"
-                "Start the hardware run?"
-                % run_purpose_label(purpose)
+            confirmation = QMessageBox.question(
+                self,
+                "Start real hardware run",
+                confirmation_text,
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
             )
-        )
-        confirmation = QMessageBox.question(
-            self,
-            "Start real hardware run",
-            confirmation_text,
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
-        )
-        if confirmation != QMessageBox.Yes:
-            return
+            if confirmation != QMessageBox.Yes:
+                return
 
+            # Keep operator decisions across asynchronous checks; never replay dialogs.
+            self._hardware_start_intent = {
+                "run_mode": run_mode, "retest": retest, "channels": channels,
+                "signature": self._hardware_start_signature(),
+            }
+
+        confirmation_routing_method = self._extra_channel_routing_method_for_run(run_mode)
         selected_identity = self._current_hardware_identity()
         selected_run_number = self.hardware_run_number.value()
         selected_unit_directory = None
@@ -6771,6 +6803,31 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
         measurement_timing = self._measurement_timing_for_run(
             "continue" if retest else run_mode
         )
+
+        if not self._band_start_gate(channels, retest):
+            self._hardware_start_waiting = self._pending_band_start is not None
+            return
+        if not self._firmware_start_gate(channels, retest):
+            self._hardware_start_waiting = self._pending_firmware_start is not None
+            return
+        # Hardware/reference state may have changed while asynchronous work ran.
+        result = self._run_start_preflight(
+            require_station_number=self.database_workflow is not None and run_mode == "new" and not retest
+        )
+        if not (result.is_valid_for_admin if self.admin_session.is_active else result.is_valid_for_normal_operator):
+            self._show_preflight_blocked(result)
+            return
+        band_preparation = self._prepare_band_run(run_mode, retest, channels)
+        if band_preparation is None:
+            return
+        if band_preparation != (run_mode, retest):
+            self._hardware_start_intent = None
+            self._band_start_fresh = True
+            return self._start_hardware(channels, False, run_mode_override="new")
+        selected_extra_only = self._is_extra_only_channel_mode()
+        purpose = str(self.hardware_run_purpose.currentData() or "production")
+        confirmation_routing_method = self._extra_channel_routing_method_for_run(run_mode)
+        selected_identity = self._current_hardware_identity()
 
         self._active_extra_only = preparation.extra_only
         if retest:

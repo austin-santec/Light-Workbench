@@ -40,9 +40,25 @@ Tools/Run information Switch Firmware dialog distinguishes a current connection
 observation from the loaded run's historical snapshot and labels SCPI identity
 firmware separately. Its Refresh never saves to the database. Optional fw reads
 are serialized by the hardware manager and nonblocking for testing on failure;
-fresh observations are saved by new-run switch identity resolution. Generation
+connection-bound observations are saved by new-run switch identity resolution,
+retaining their original query timestamp. Successful observations and failed
+attempts are reused for the same verified context; reconnect/verification,
+confirmed physical-serial changes and explicit refresh invalidate reuse. Generation
 and setup binding prevent late results from starting another unit or updating a
 historical switch. No credentials or Admin Mode are involved in reading firmware.
+`domain/switch_metadata.py` carries independent band/fw results from one
+connection-metadata read. The adapter shares one freshly queried IP within that
+operation; the manager holds one exclusive switch lease and publishes both
+results only after release. Later save-time checks and routes obtain fresh IPs.
+Automatic connection notifications coalesce into one collection request.
+
+Start Run makes local validation and operator choices before requesting CLI
+work. The confirmed start intent is retained across asynchronous checks;
+unchanged setup resumes without replaying dialogs. Clear/load/reconnect and
+setup/reference/configuration changes cancel obsolete intent. A final pure
+preflight rechecks current readiness/reference state before any run creation
+or acquisition. Band evidence remains fresh at each acquisition start and each
+measurement save attempt; firmware reuse cannot authorize a band.
 
 The desktop composition and main window remain centered in `ilm_app.py`, with
 supporting application, domain, hardware, infrastructure, and UI packages.

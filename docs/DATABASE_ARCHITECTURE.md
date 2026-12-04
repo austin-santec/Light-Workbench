@@ -277,11 +277,13 @@ Rules:
   observation preserves the last successful value; it never overwrites notes
   or replaces the SCPI firmware field. No observation is attached to UNITS.
 - Firmware is keyed by the entered, confirmed physical Switch serial and stable
-  `switch_id`, not by the SCPI main-board ID or IP. Collection is refreshed before
-  new-run creation and bound to that connection and setup. Moving a physical
+  `switch_id`, not by the SCPI main-board ID or IP. A connection-bound observation
+  may be reused for new runs with the same confirmed physical switch, retaining
+  its original `queried_at_utc`. Reconnect, explicit verification/refresh or a
+  changed confirmed physical serial invalidates reuse. Moving a physical
   switch to another main board retains its switch record and firmware.
 - `IL_RUNS.measurement_hardware_json.switch.cli_firmware` contains that run's
-  fresh observation, with `cli_firmware_status` available/unavailable/not_applicable.
+  bound observation, with `cli_firmware_status` available/unavailable/not_applicable.
   Failed collection leaves the run value null even if SWITCHES has an older known
   value. Existing run snapshots are not rewritten when switch firmware changes.
   Details/Refresh actions are read-only and do not write historical switch rows.

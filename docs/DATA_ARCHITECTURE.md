@@ -25,7 +25,11 @@ represents one switch test of that unit.
 
 Physical-switch CLI firmware belongs to `SWITCHES.cli_firmware_json`, independent
 of main-board assignments. Each new run also retains an immutable observed
-firmware snapshot in its existing hardware JSON. Failed collection preserves
+firmware snapshot in its existing hardware JSON. The observation can be reused
+within the same verified connection/confirmed physical-serial context, with its
+original queried_at_utc; a new run does not invent a new firmware-query time.
+Reconnect, explicit verification/refresh or a changed confirmed switch identity
+requires new collection. Failed collection preserves
 the switch's last known observation but records firmware unavailable for that
 run, never stale data presented as a fresh read. Historical views use the run
 snapshot rather than the current switch value. See DATABASE_ARCHITECTURE.

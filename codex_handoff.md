@@ -196,6 +196,79 @@ observations. [TESTING_AND_RELEASE](docs/TESTING_AND_RELEASE.md) owns procedures
 
 ## Recent Implementation Records
 
+### 2026-12-03 — Efficiency chunk 2: coordinated CLI metadata (uncommitted against `ef75b80`)
+
+- **Approval/scope:** user requested the next chunk after committing chunk 1.
+  Implemented firmware-observation reuse, coordinated connection metadata/IP
+  reads and local-first startup. Logging and database-health optimization remain
+  chunks 3/4 and were not started. No commit/build was requested for this chunk.
+- **Implemented:** `domain/switch_metadata.py` carries independent band/fw
+  results. The optional `SantecOpticalSwitch.get_connection_metadata` capability
+  reads one fresh IP under the routing lock, then attempts both existing CLI
+  queries independently. `application/hardware_connection.py` uses one exclusive
+  switch lease on its native executor, releases it before publishing band/fw
+  responses, and preserves existing adapters through a standalone-call fallback.
+  Actual USB/VISA communication failures retain connection-error handling;
+  optional CLI failures preserve the usable USB connection. No command strings,
+  framing, timeout/settling constants or routing safety constraints changed.
+- **Firmware lifecycle:** existing controllers coordinate request IDs and a
+  single-in-flight attempt. Automatic connection notifications coalesce.
+  Successful observations and failed attempts are reused for the same verified
+  connection/main-board/confirmed physical-switch context; query timestamps are
+  retained. Initially unbound observations may bind to the first operator-
+  confirmed physical serial. Changing an already-confirmed serial, including
+  editing away and back, invalidates reuse. Same-device explicit verification,
+  reconnect and explicit firmware refresh also require collection. Failed
+  optional queries remain nonblocking without repeated fw on each start;
+  recovery from an unset/unavailable IP permits another attempt. Clear/load
+  cancel deferred starts/publication binding while connection observations can
+  remain visible. Main-board IDs/IPs do not identify a physical switch.
+- **Start lifecycle:** `ilm_app.py` performs local validation and operator
+  confirmation before requesting CLI checks. A confirmed intent is retained
+  across asynchronous callbacks and bound to run/setup, selected plan, operator,
+  reference, wavelength/timing and criteria configuration. Reentry does not
+  repeat confirmation dialogs; changed context cancels the obsolete start.
+  A final pure preflight repeats readiness/reference validation before run
+  creation/acquisition. Band mismatch redirection obtains a new start decision;
+  manual/default-only confirmations remain. Idle preview yields during deferred
+  startup. Fresh start/continue/retest band checks and per-save/retry band checks
+  remain intact. Later standalone band checks, explicit refreshes and physical
+  routes obtain fresh IPs; no endpoint is cached across those operations.
+- **Data:** new runs retain their own immutable bound firmware snapshot with the
+  original queried_at_utc. Failed collection does not substitute an older known
+  SWITCHES observation. No SQL schema/migration or historical-data edits.
+- **Automated verified:** Python 3.11 x86, offscreen Qt, fake devices and memory
+  repositories. `python -B -m unittest tests.test_cli_metadata_coordination
+  tests.test_switch_firmware tests.test_switch_band tests.test_idle_live
+  tests.test_operator_session tests.test_hardware_connection
+  tests.test_optical_switch`: **172 tests OK**, 2.684 s. Final
+  `python -B -m unittest discover -s tests`: **1,016 tests OK, 13 SQL integration
+  skips**, 18.918 s. The new suite adds 22 cases, including independent metadata
+  failures, single-IP/native-lease ownership, USB error propagation, stale/cache
+  identity handling, suppressed/recovered attempts, joined in-flight requests,
+  local rejection/cancellation and an in-memory run creation retaining firmware
+  and the current-band write guard. Initial regressions expected standalone
+  controller calls/the old start-gate location; assertions were updated to the
+  coordinated boundaries. A deferred-resume test found an uninitialized routing
+  local, which was corrected before final checks. A new reference fixture also
+  required its explicit method argument. Twelve changed/new Python modules
+  passed syntax compilation without bytecode; operator-guide HTML tags are
+  balanced; new module/test references exist; `git diff --check` passed.
+- **Documentation:** PROGRAM_DESIGN, PROJECT_LAYOUT, HARDWARE_ARCHITECTURE,
+  DATA_ARCHITECTURE, DATABASE_ARCHITECTURE, TESTING_AND_RELEASE and IL Instructions
+  now distinguish reused observations from newly queried data. Firmware details
+  explain that reuse retains Queried UTC. No generated artifacts were edited.
+- **Manual verification pending:** no real network, hardware, SQL, packaged
+  visual walkthrough, build or commit performed. Qualify OSX-150 connection
+  collection, repeat start/continue/retest, physical-serial/reconnect invalidation,
+  explicit refresh, unset-IP/manual/cancel/recovery paths, source cleanup and
+  setup changes during pending checks on representative boards. Inspect traces
+  for one IP per combined collection, no unnecessary fw on unchanged starts,
+  and fresh IP/band at save attempts and later routing. OSX-100 must send no
+  CLI metadata. No acquisition-speed improvement is claimed from fake request
+  counts. **Next:** report chunk 2 implemented and wait for user direction before
+  chunk 3 (logging overhead and duplicate size scans).
+
 ### 2026-12-03 — Efficiency chunk 1: live readings table (uncommitted against `e4b21cb`)
 
 - **Approval/scope:** user approved the four-chunk efficiency proposal and
