@@ -94,16 +94,18 @@ class MigrationDiscoveryTests(unittest.TestCase):
     def test_bundled_migrations_are_discovered(self):
         migrations = discover_migrations()
 
-        self.assertEqual([item.migration_id for item in migrations], [1, 2, 3, 4, 5, 6, 7])
+        self.assertEqual([item.migration_id for item in migrations], [1, 2, 3, 4, 5, 6, 7, 8])
         self.assertEqual(migrations[0].name, "initial_schema")
         self.assertEqual(migrations[1].name, "nonnegative_measurement_losses")
-        self.assertEqual(migrations[-1].name, "run_test_sessions")
-        self.assertIn("UX_IL_RUN_SESSIONS_open", migrations[-1].script)
-        self.assertIn("vw_RunTimingSummary", migrations[-1].script)
-        self.assertIn("last_reported_scpi_channel_count", migrations[-2].script)
-        self.assertIn("measurement_role", migrations[-2].script)
-        self.assertIn("vw_ConfirmedExtraPorts", migrations[-2].script)
-        prior_script = migrations[-3].script
+        self.assertEqual(migrations[-1].name, "switch_cli_firmware")
+        self.assertIn("UX_IL_RUN_SESSIONS_open", migrations[6].script)
+        self.assertIn("vw_RunTimingSummary", migrations[6].script)
+        self.assertIn("last_reported_scpi_channel_count", migrations[5].script)
+        self.assertIn("measurement_role", migrations[5].script)
+        self.assertIn("vw_ConfirmedExtraPorts", migrations[5].script)
+        self.assertIn("cli_firmware_json NVARCHAR(MAX) NULL", migrations[7].script)
+        self.assertIn("ISJSON(cli_firmware_json) = 1", migrations[7].script)
+        prior_script = migrations[4].script
         self.assertIn("FOR JSON PATH, WITHOUT_ARRAY_WRAPPER", prior_script)
         self.assertIn("DROP COLUMN analysis_exclusion_reason", prior_script)
         self.assertIn("CK_IL_RUNS_void_info_json", prior_script)
@@ -353,7 +355,31 @@ class SqlServerMigrationIntegrationTests(unittest.TestCase):
         ).apply()
 
         self.assertEqual(result.applied_ids, ())
-        self.assertEqual(result.current_version, 7)
+        self.assertEqual(result.current_version, 8)
+
+    def test_switch_cli_firmware_is_nullable_valid_json_without_affecting_scpi(self):
+        import json
+        from uuid import uuid4
+        from domain.switch_firmware import parse_switch_firmware
+
+        _, switch_id, _ = self._create_assignment(uuid4().hex)
+        cursor = self.connection.cursor()
+        self.assertIsNone(cursor.execute(
+            "SELECT cli_firmware_json FROM dbo.SWITCHES WHERE switch_id = ?", switch_id
+        ).fetchval())
+        snapshot = parse_switch_firmware("Version: 00.00.00\nFW type: mems_rsc_base").as_dict()
+        cursor.execute(
+            "UPDATE dbo.SWITCHES SET firmware_version = ?, cli_firmware_json = ? WHERE switch_id = ?",
+            "03.00.186", json.dumps(snapshot), switch_id,
+        )
+        row = cursor.execute(
+            "SELECT firmware_version, JSON_VALUE(cli_firmware_json, '$.version') FROM dbo.SWITCHES WHERE switch_id = ?",
+            switch_id,
+        ).fetchone()
+        self.assertEqual(tuple(row), ("03.00.186", "00.00.00"))
+        with self.assertRaises(self.pyodbc.Error):
+            cursor.execute("UPDATE dbo.SWITCHES SET cli_firmware_json = ? WHERE switch_id = ?", "invalid", switch_id)
+        cursor.close()
 
     def test_session_summary_excludes_stop_gap(self):
         from uuid import uuid4

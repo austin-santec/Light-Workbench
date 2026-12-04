@@ -19,7 +19,9 @@ from hardware.visa_errors import (
 )
 from hardware.santec_cli import SantecCliProfile, SantecCliRouter
 from hardware.santec_band import SantecBandClient
+from hardware.santec_firmware import SantecFirmwareClient
 from domain.switch_band import BandConnectionError, SwitchBandState
+from domain.switch_firmware import SwitchFirmwareInfo
 from hardware.interfaces import LogicalChannelRouteResult
 
 
@@ -253,6 +255,7 @@ class SantecOpticalSwitch:
         trace_callback=None,
         cli_router=None,
         band_client=None,
+        firmware_client=None,
     ):
         self.resource_manager = None
         self.instrument = None
@@ -274,6 +277,7 @@ class SantecOpticalSwitch:
         self._routing_lock = threading.RLock()
         self._cli_router = cli_router
         self._band_client = band_client or SantecBandClient(trace_callback=self._trace)
+        self._firmware_client = firmware_client or SantecFirmwareClient(trace_callback=self._trace)
         if trace_callback is not None:
             self._trace_callbacks.append(trace_callback)
 
@@ -440,6 +444,16 @@ class SantecOpticalSwitch:
             )
             return
 
+        candidates = {
+            str(address)
+            for address in listed
+            if str(address) not in seen and self._is_santec_usb_resource(address)
+        }
+        if len(candidates) > 1:
+            raise RuntimeError(
+                "Multiple Santec switches were detected. Select the intended VISA "
+                "address in configuration or connect only that unit before retrying."
+            )
         for address in listed:
             address = str(address)
             if address in seen:
@@ -1037,6 +1051,42 @@ class SantecOpticalSwitch:
             )
         return self._configured_channel_count
 
+    def verify_connection(self) -> DeviceInfo:
+        """Refresh identity and configuration without routing or changing settings."""
+        with self._routing_lock:
+            self._require_connection()
+            try:
+                identity = self.instrument.query("*IDN?").strip()
+            except pyvisa.errors.VisaIOError as error:
+                raise self._communication_error(
+                    error, operation="verifying switch identity", command="*IDN?"
+                ) from error
+            resolution = resolve_santec_switch_profile(identity)
+            if resolution.profile is None:
+                raise RuntimeError(
+                    "The connected switch returned an unsupported or malformed identity."
+                )
+            diagnostics = self._base_diagnostics(
+                self.address, self.connection_diagnostics.discovery_method,
+                identity, self.write_termination,
+            )
+            if identity == self.identity:
+                diagnostics = replace(
+                    diagnostics,
+                    connection_warning=self.connection_diagnostics.connection_warning,
+                )
+            self.identity = identity
+            self.profile = resolution.profile
+            self.model = resolution.profile.model
+            self._configured_channel_count = self._read_and_validate_channel_count(
+                diagnostics
+            )
+            self._trace(
+                "switch_connection_verified", command="*IDN?", raw_identity=identity,
+                device_serial=diagnostics.serial_number, model=self.model, status="success",
+            )
+            return self.get_device_info(state=ConnectionState.CONNECTED)
+
     def set_channel(self, channel: int):
         """Select a logical channel and confirm the logical route."""
         with self._routing_lock:
@@ -1119,6 +1169,14 @@ class SantecOpticalSwitch:
             if result.permits_provisional_measurement or result.status.value == "unverified":
                 time.sleep(SWITCH_SETTLING_TIME_SECONDS)
             return result
+
+    def get_cli_firmware(self) -> SwitchFirmwareInfo:
+        """Read fw from the connected OSX-150 without altering its settings."""
+        with self._routing_lock:
+            self._require_connection()
+            if self.model != "OSX-150":
+                raise ValueError("CLI firmware queries are available only for OSX-150.")
+            return self._firmware_client.query(self.get_ip_address())
 
     def get_band_state(self) -> SwitchBandState:
         """Read the declared register capabilities without routing a channel."""

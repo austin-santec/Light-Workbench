@@ -23,13 +23,16 @@ Source inspection confirms implementation; it does not establish runtime accepta
   See [database workflow](application/database_primary_workflow.py),
   [measurement workflow](application/measurement_persistence_workflow.py), and
   [DATA_ARCHITECTURE](docs/DATA_ARCHITECTURE.md).
-- **Schema in source:** seven forward-only migrations, `0001` through
-  [0007_run_test_sessions.sql](infrastructure/database/sql_migrations/0007_run_test_sessions.sql),
+- **Schema in source:** eight forward-only migrations, `0001` through
+  [0008_switch_cli_firmware.sql](infrastructure/database/sql_migrations/0008_switch_cli_firmware.sql),
   define **eleven tables (including tracking) and five views**, including persisted analyses,
   recommendations, confirmed extras, and active test sessions. Migration 0007
   was applied to `localhost\SQLEXPRESS / LWBTestDB` on 2026-11-10 at the user's
   request; read-only preflight and schema checks passed (see deployment record below).
-  SQL version 7 is distinct
+  Migration 0008 adds nullable switch-owned CLI firmware JSON without new tables;
+  it was applied to `localhost\\SQLEXPRESS / LWBTestDB` on 2026-12-02 with
+  migration-history and read-only column/constraint verification (see deployment
+  record below). Other targets still require their own deployment. SQL source version 8 is distinct
   from legacy run JSON version 6/unit JSON version 3.
   [DATABASE_ARCHITECTURE](docs/DATABASE_ARCHITECTURE.md) owns the schema;
   [migration scripts](infrastructure/database/sql_migrations/) and the
@@ -193,6 +196,157 @@ observations. [TESTING_AND_RELEASE](docs/TESTING_AND_RELEASE.md) owns procedures
 
 ## Recent Implementation Records
 
+### 2026-12-03 — Start-and-save band verification (uncommitted against `9dfa63d`)
+
+- **Approval/evidence:** user approved checking at start/continue/retest and
+  once per measurement save attempt, with no polling during live acquisition.
+  Read-only inspection of local `light-workbench-2026-12-03-part02.jsonl`
+  identified two CLI timeouts for unit 19123/run 2 at 15:11:03 and 15:19:28
+  Pacific. Successful preceding reads all reported O band (16 and 264 reads in
+  the respective acquisition sessions). This establishes read failures, not a
+  confirmed band change or a specific network/device root cause.
+- **Implemented:** removed the per-pair check from
+  `application/measurement_worker.py`. Existing fresh-start detection and
+  worker-side checks after locking the selected sample/before persistence remain,
+  including retries with the same UUID and the persistence acknowledgement
+  handshake. Live updates, repeat reads, routing and operator waits no longer
+  poll the band. SCPI/CLI extra-port handlers propagate band failures through
+  normal run cleanup instead of treating them as optical-signal problems.
+  `domain/switch_band.py` retains the communication detail and distinguishes
+  unreadable-band errors in logs; `ui/switch_band_workflow.py` shows Could not
+  verify operating band with the failure detail and explains that the reading
+  was not saved. It offers no band write or forced new run for an unreadable
+  band. Confirmed mismatches retain their existing resolution choices.
+- **Data/safety:** a failed check blocks the save, discards the temporary sample
+  and stops acquisition with existing cleanup. Accepted data and immutable run
+  band remain intact; continuation needs fresh verification. Default-only/manual
+  behavior is unchanged. This is save-time verification; it does not establish
+  the band's state throughout an earlier provisional pair or detect transient
+  changes that reverse between checks. No hardware commands, transport timeout
+  constants, SQL schema/data, or source-settling rules changed.
+- **Automated verified:** Python 3.11 x86, fake hardware/offscreen Qt:
+  `python -B -m unittest tests.test_switch_band tests.test_measurement_worker
+  tests.test_idle_live`: **102 tests OK**, 1.601 s. Final
+  `python -B -m unittest discover -s tests`: **987 tests OK, 13 SQL integration
+  skips**, 26.875 s. Eight added tests cover zero acquisition polling, exact
+  save counts, new/continue/retest detection, timeout/mismatch handling and both
+  extra routing paths; existing UUID retry checks remain and assert counts.
+  Four changed Python modules passed syntax compilation without bytecode;
+  operator-guide HTML tags are balanced and `git diff --check` passed.
+- **Documentation/handoff:** updated PROGRAM_DESIGN, HARDWARE_ARCHITECTURE,
+  DATA_ARCHITECTURE, TESTING_AND_RELEASE and IL Instructions. Earlier uncommitted
+  automatic-preview work is preserved. No real hardware/SQL commands, build,
+  commit, generated-artifact edits or target visual walkthrough performed.
+  **Manual verification pending:** rebuild when requested, then qualify a real
+  dual-register board: no band queries during live updates, one per Write IL/save
+  retry, matching-band save, blocked mismatch/timeout with proper cleanup and
+  verified continuation, including SCPI/CLI extras. Physical/deployment behavior
+  remains unqualified.
+
+### 2026-12-03 — Automatic idle live preview (uncommitted against `9dfa63d`)
+
+- **Approval:** user approved automatic non-recording live IL after connecting
+  the ILM and requested continuation after the usage interruption.
+- **Implemented:** `application/idle_live.py` schedules one complete pair at a
+  time with immutable device/mode/reference/timing context and stale-result
+  rejection. `application/hardware_connection.py` performs reads on its existing
+  native executor with an exclusive measurement lease. No routing, discovery,
+  run creation, measurement persistence, or SQL migration is added.
+  `ui/idle_live_workflow.py` and `ilm_app.py` provide the default-on session-only
+  Live preview checkbox, LIVE display, dBm without an authorized matching
+  session reference, and dB with one. Historical run references and widget
+  values cannot authorize live IL; preview never creates a Write IL payload or
+  alters accepted data/table rows.
+- **Lifecycle:** foreground meter tools, reference calculation, Start Run,
+  Connect/Disconnect, local-mode requests and timing edits suspend preview and
+  wait asynchronously for pair cleanup/lease release. Modal tools retain that
+  pause until closing. Clear/load/device changes discard old results; failed
+  file loads resume preview. Errors stop automatic retries and show an explicit
+  retry/reconnect message. Main-window close waits for the pending pair before
+  disconnecting devices. Existing OP815 source-off/wavelength cleanup is reused;
+  no native commands, settling rules, or firmware assumptions changed.
+- **Automated verified:** Python 3.11 x86 with offscreen Qt and fake hardware:
+  `python -B -m unittest tests.test_idle_live` **23 tests OK**, 0.838 s;
+  final `python -B -m unittest discover -s tests` **979 tests OK, 13 SQL
+  integration skips**, 27.076 s. Earlier focused manager/connection/window/
+  preview run: **188 tests OK**, 9.687 s. Initial continuation work found an
+  existing synchronous-close assertion incompatible with asynchronous preview
+  cleanup; it now waits for fake-device closure and retains disconnect checks.
+  Six changed/new Python modules passed syntax compilation without bytecode;
+  operator-guide HTML tags are balanced, new module references exist, and
+  `git diff --check` passed. Optional Black is unavailable; not installed.
+- **Documentation:** PROGRAM_DESIGN, PROJECT_LAYOUT, HARDWARE_ARCHITECTURE,
+  DATA_ARCHITECTURE, TESTING_AND_RELEASE and ILM_READING_GUIDE describe ownership,
+  non-recording/reference boundaries, foreground handoff and pending release
+  qualification. No generated artifacts or database files were edited.
+- **Manual verification pending:** no real hardware/SQL, visual walkthrough,
+  packaged/deployment testing, build or commit performed. Next: manually verify
+  real OP815 raw/referenced SM/MM display, timing/averaging, checkbox/local-mode
+  pause, source-off cleanup, start/reference/tool handoffs, disconnect/reconnect,
+  device swap, history/Clear Workspace and close mid-pair. Confirm failures stop
+  updates and require explicit retry. Rebuild only when requested; physical
+  and target-station behavior remain unqualified.
+
+### 2026-12-01 — OSX-150 CLI firmware metadata (uncommitted against `281dbe7`)
+
+- **Approval / scope:** implemented the approved read-only `fw` collection,
+  physical-switch ownership, immutable run snapshots, nullable JSON migration,
+  optional failure behavior and current/historical details. No firmware updater,
+  new history table, historical import, band-capability inference or COC/analysis
+  eligibility change was introduced.
+- **Hardware/application:** `hardware/santec_firmware.py` exposes only the fixed
+  fw query, using the shared bounded text/status transport extracted to
+  `hardware/santec_cli_transport.py`. Band idle behavior/event names are retained;
+  firmware handles multiline packet gaps until footer/EOF within its deadline.
+  The optical adapter rejects OSX-100 before querying IP/CLI, and the manager uses
+  its existing exclusive switch executor/lease. Optional TCP/protocol failure
+  preserves the USB connection. `domain/switch_firmware.py` preserves version
+  text (including 00.00.00), date-only build, builder, full hash, type, UTC query
+  timestamp, source command and original text. Missing optional fields remain
+  null; malformed/error/ambiguous responses do not become observations.
+- **Identity and persistence:** new `SwitchSpec/Record.cli_firmware` and migration
+  `0008_switch_cli_firmware.sql` add `SWITCHES.cli_firmware_json NVARCHAR(MAX) NULL`
+  with ISJSON check. SQL/memory identity refresh preserves existing JSON on absent
+  collection and leaves notes/SCPI firmware separate. The primary-run coordinator
+  copies the same confirmed SwitchSpec observation into new-run hardware JSON,
+  explicitly recording unavailable/not_applicable without borrowing an old switch
+  value. Old run snapshots survive switch firmware changes and reassignment to
+  another main board. No UNITS firmware field was added.
+- **UI / async safety:** `application/switch_firmware.py` coordinates fresh reads;
+  `ui/switch_firmware.py` adds Tools/Run information Switch Firmware details and
+  Refresh Connected Firmware. Viewing/refresh never writes to a repository.
+  Current connection/main-board ID, operator-entered physical Switch serial,
+  SCPI identity firmware and loaded run snapshot are clearly separate. Reads
+  refresh before acquisition and bind to connection/setup identity. Clear/load,
+  reconnect, setup changes and close cancel deferred starts; repeated starts do
+  not create a requery loop. Firmware failure resumes the normal test workflow.
+- **Verification:** final Python 3.11 x86 `-B -m unittest discover -s tests`:
+  **924 tests OK / 13 SQL integration cases skipped**, 36.137 s. Firmware tests:
+  **25 passed**, 0.473 s. Contract coverage includes memory and fake SQL preservation,
+  field/status parsing, multiline frames, OSX-100 exclusion, read-only UI, guarded
+  startup, physical-switch moves, latest versus historical data and failed queries.
+  Opt-in isolated SQL contracts now check firmware round trips and migration JSON
+  constraints. Initial runs identified expected migration/menu assertions and a
+  six-field SQL mock row; updated for schema 8. One targeted invocation named a
+  nonexistent projection-test module; corrected targets passed (39 tests, 1.064 s).
+  Final syntax compilation checked 20 Python files without writing bytecode;
+  `git diff --check` passed; migrations 0001-0007 were compared with HEAD unchanged.
+  Reviewed offscreen Details with synthetic in-memory data in light/dark modes.
+- **Physical/deployment limits:** one approved read-only capture attempt to the
+  last-known `192.168.1.148:2323` endpoint timed out during TCP connection, before
+  fw could be sent. The supplied screenshot remains the parser fixture basis;
+  no actual fw response or hardware behavior was qualified. No live SQL was
+  accessed, migration applied, U: files touched, build generated, commit or push
+  performed. Documentation/IL Instructions and owning architecture/roadmap/test
+  procedures were updated. No generated artifacts were edited.
+- **Next / still pending:** apply migration 0008 through the normal administrator
+  workflow before using the new app; verify it on the isolated SQL database,
+  capture real fw replies for each supported board/firmware, rebuild when requested,
+  and manually check correct Switch serial association, both Details scopes,
+  Continue Without/query failure, reconnect/startup, firmware update/old-run reload
+  and packaged workstation operation. These SQL/hardware/deployment gates are
+  unverified; this entry does not declare release acceptance.
+
 ### 2026-11-30 — Captured CLI band-reply parsing fix (uncommitted against `92ce107`)
 
 - **Reported/confirmed:** the connected OSX-150 at `192.168.1.148:2323` returned
@@ -348,6 +502,10 @@ not performed during Phase 2.
 
 | Date / revision | Change and verification boundary |
 | --- | --- |
+| 2026-12-03 / uncommitted against `2da0600`, preserving prior connection/wavelength and user build work | **Implemented; physical/packaged workflow verification pending:** approved nonblocking low-loss eligibility and displaced-port inventory. `domain/effective_replacement_analysis.py` accepts finite nonnegative low IL for front readings, extras and verification retests, keeps advisory warnings separate from review issues, prioritizes real upper-limit failures, and rejects invalid newest evidence without favorable fallback. `domain/replacements.py` validates finite/nonnegative input and filters eligible spare evidence before ranking/count limiting. Projected/recorded `unused_physical_ports` retains displaced physical ports and provenance/classification (including numbers below the front-panel boundary); this inventory never changes measurement roles, designates spares, or creates eligible candidate evidence. The result dialog and summary show it separately. Matching post-recording retests remain mandatory for a verified pass/COC. Existing source JSON/fingerprints now include `analysis_rules_version=2`; hydration treats earlier/unversioned analyses as stale, and memory/SQL direct and batch routing writes reject old-rule recommendation links. Old analyses/measurements remain append-only; no SQL migration needed. **Automated verified:** focused projection/core/persistence/batch/memory-UI suite **50 tests OK**, 0.217 s; final Python 3.11 x86 `-B -m unittest discover -s tests`: **956 tests OK, 13 SQL integration skips**, 35.594 s. Synthetic 36-front/37-physical tests cover 26-to-37 advice, failing displaced 26, recording/reload, awaiting retest, low-loss verified composite/COC, stale-rule rejection before SQL inserts, negatives/nonfinite/latest evidence and advisory UI. Initial new fixture failures used a guessed profile key, unhydrated COC source identities and label capitalization; corrected to real profile/UI hydration APIs and actual label text before final passing runs. Ten changed/new Python files passed syntax compilation without bytecode; operator-guide HTML tags and diff whitespace checks passed. Updated PROGRAM_DESIGN, DATA_ARCHITECTURE, DATABASE_ARCHITECTURE, TESTING_AND_RELEASE and IL Instructions. **Read-only production comparison:** loaded unit 19209 Run 2 via the SQL read-session workflow, calculated `recommendations_available`, logical 26 / physical 26 -> 37, improvement 6.5127 dB, unused 26 classified failing, no review issues. Existing analysis IDs 18/17 remained saved and became stale under current rules; no analysis/routing save was called. The initial source diagnostic hit ODBC HY000 after Qt loading; initializing ODBC before Qt allowed the read-only retry, without application/connection-setting changes. This does not qualify target runtime behavior. No production writes, migration, hardware commands, mapped-drive access, build or commit performed. Existing generated artifacts retained. **Next:** rebuild when requested; reload 19209 Run 2 and explicitly rerun Analyze Replacements to append a current snapshot, then manually perform/record the approved external replacement and accept a logical-26 retest before COC. Real SQL write integration remains restricted to the isolated integration DB; physical acquisition, visual scaling and packaged deployment remain unverified. |
+| 2026-12-02 / uncommitted against `2da0600`, preserving existing connection-refresh and build work | **Implemented; packaged/physical verification pending:** user approved removing the false wavelength-index warning. `op815_driver.py` no longer compares the DLL index with the position in the application's configured wavelength pair or assumes an upper index bound. Raw wavelength/index/count remain logged; negative indexes or nonpositive counts retain a nonblocking unavailable/invalid-metadata warning. Actual requested/reported wavelength mismatch and unsupported-wavelength blocking are unchanged, as are source selection, timing and IL calculations. `tests/test_op815_driver.py` exercises normal and diagnostic two-wavelength reads with indexes 0/1, 1/2 and observed 3/5 of 7, confirms no false warning, preserves raw metadata and covers unavailable metadata plus existing initial/final mismatch rejection. **Verified:** focused driver suite 16 tests OK (0.013 s); final Python 3.11 x86 `-B -m unittest discover -s tests`: **944 tests OK, 13 SQL integration skips**, 16.995 s. Both changed Python files compiled without writing bytecode; diff whitespace checks passed. Updated HARDWARE_ARCHITECTURE and TESTING_AND_RELEASE. No physical hardware commands, SQL operations, build, commit or generated-file edits performed for this task; pre-existing user build/dist/cache changes retained. **Next:** rebuild when requested and confirm the real ILM logs correct 1310/1550 readbacks and raw index/count without the old mapping warning. Fake tests establish the diagnostic logic only, not vendor indexing semantics or packaged hardware behavior. |
+| 2026-12-02 / uncommitted against `2da0600` | **Implemented; physical swap/deployment verification pending:** approved explicit Connect verification and automatic changed-unit workspace reset. `application/hardware_connection.py` probes idle sessions through optional `ConnectionVerifiable`, retires stale sessions before rediscovery, rejects leased-hardware checks and emits confirmed identity before normal status/autofill. `hardware/optical_switch.py` reads only `*IDN?` and `CFG:SWT:END?` using the selected termination; `hardware/power_meter.py` checks current USB serial enumeration and the existing initialized-session wavelength readback. Ambiguous automatic switch candidates require manual VISA selection or removal of other devices; multiple ILMs cannot enter the old console prompt. Unknown adapter verification falls back to a fresh connection; normal workflow leases retain persistent sessions. `ilm_app.py` compares confirmed main-board model/serial with previous connected, loaded and setup identities, reuses Clear Workspace without prompting on a confirmed change, then autofills the new identity/model-specific part lookup and leaves physical switch serial blank. Same-unit verification retains loaded history and matching in-flight lookup; failed discovery retains history but blocks readiness. Connection-bound band/firmware/deferred starts and stale lookup/IP results are invalidated; Start Run/run loading are blocked in flight and active work/pending saves block Connect. User/station/settings and switch-only references are retained; confirmed meter/source loss/change invalidates references. **Automated verification:** final Python 3.11 x86 `-B -m unittest discover -s tests`: **943 tests, OK, 13 SQL integration skips**, 17.559 s; focused `tests.test_connection_refresh tests.test_hardware_connection tests.test_optical_switch tests.test_power_meter`: **71 tests OK**, 0.438 s (19 new regression cases). An intermediate full run failed imports after adding a DeviceInfo annotation without its import; corrected before the passing final runs. Seven changed/new Python files passed syntax compilation without bytecode; operator-guide HTML tags are balanced and `git diff --check` passed. Optional Black is unavailable; no dependency installed. Updated PROGRAM_DESIGN, HARDWARE_ARCHITECTURE, TESTING_AND_RELEASE and IL Instructions. **Not performed:** physical device commands/USB checks, live SQL, mapped-drive access, packaged/UI visual walkthrough, build or commit. No database schema/data changes or generated artifacts. **Next:** rebuild when requested and manually reproduce A unplugged without software disconnect, B attached, Connect Hardware, checking reset/autofill/reference behavior on OSX-100/150 and same-unit/no-device/multiple-device cases. Native enumeration while OP815 is initialized and target-workstation behavior remain unqualified. Internal switch replacement under an unchanged main-board identity is not detectable by this feature. |
+| 2026-12-02 / `281dbe7` plus existing uncommitted firmware implementation | **Migration deployed; read-only SQL checks passed:** user explicitly requested applying 0008 to the configured `localhost\\SQLEXPRESS / LWBTestDB`. Windows-authenticated `python -B -m tools.migrate_database --server 'localhost\SQLEXPRESS' --database 'LWBTestDB' --trust-server-certificate --check` validated history and found only 0008 pending; the runner applied 0008 and reported schema 0008. A subsequent check returned current. Read-only catalog queries confirmed `cli_firmware_json` is nullable `NVARCHAR(MAX)` and `CK_SWITCHES_CliFirmwareJson` is enabled and trusted; all 24 switch rows have NULL CLI firmware. Initial sandbox connection failed with Windows security/SSL 08001; approved unrestricted execution succeeded without configuration/encryption changes. An initial supplementary verification command had a PowerShell/Python quoting error before SQL execution; corrected stdin-based verification passed. Only the additive migration and its tracking entry were written; no historical firmware was fabricated or run data rewritten. No integration tests, hardware, build, or commit performed. **Pending:** rebuild when requested, physical fw qualification, isolated SQL integration tests, and packaged-workstation/manual checks; migration deployment alone does not verify the full feature. |
 | 2026-11-18 / uncommitted against `9d36144` | **Implemented; real SQL/manual check pending:** Fixed new database runs overwriting existing `UNITS.notes` and `SWITCHES.notes` with NULL: identity refresh in SQL and memory `get_or_create` no longer writes notes (insert of a new record still does). Added `update_unit_notes`/`update_switch_notes`, which lock the row and reject a save when stored text differs from the loaded text (`domain/unit_notes.py` conflict/not-found errors). Added Unit Notes dialog (`ui/unit_notes.py`, `application/unit_notes_workflow.py`): Run information `Unit Notes...` button for the loaded database run, and Tools > Unit Notes... serial lookup that never creates units. Saved notes are read-only; Add Note appends `[YYYY-MM-DD HH:MM] <Added by>` entries; admin mode may rewrite existing text; conflicts reload latest notes and keep the draft. Support log records only serial and changed/unchanged, never note text. **No schema change or migration.** User approved the proposal 2026-11-18 without the replacement-notes paste extra. Updated DATABASE_ARCHITECTURE, PROGRAM_DESIGN, PROJECT_LAYOUT, and IL Instructions. **Automated verified:** new `tests/test_unit_notes.py` plus additions to database UI/repository/menu tests; full Python 3.11 x86 `-B -m unittest discover -s tests`: 848 tests OK, 12 SQL integration cases skipped. First full run failed only the Tools-menu expectation, updated for the approved new entry. `git diff --check` passed. No live SQL queries/writes, hardware, build, or commit performed. **Next:** run SQL integration contract (`LWB_TEST_SQL_CONNECTION_STRING`, isolated DB) to exercise the real row-lock/notes path; manually check the dialog (add, conflict from a second station, admin edit, dark mode) in a rebuilt app; confirm a new run on a unit with notes keeps them. |
 | 2026-11-17 / uncommitted against `8d0c9bc` | **Implemented; real SQL/manual qualification pending:** Fixed recommendation-linked replacement batches rejecting their own second insert as stale. SQL and memory repositories now validate all linked source snapshots before the first write, retain transaction-local validated IDs, and continue individual map/candidate/identity/unused-link checks as inserts proceed. SQL source checks hold run and measurement locks through commit; assignment routing remains locked. Stale-source failures preserve the specific underlying reason. No schema migration is required. **Automated verified:** new memory/fake DB-API regression fixture uses 36 logical channels plus four extras and four recommendation links; fresh batches commit, genuinely changed measurement/replacement/spare sources are rejected, and later candidate/insert failures roll back. Full Python 3.11 x86 `-B -m unittest discover -s tests`: 824 tests OK, 12 SQL integration cases skipped, 17.223 s. The initial regression reproduced self-staleness; one test fixture needed resume before writing a new accepted attempt. `git diff --check` passed. No live SQL queries/writes, hardware commands, U: access, build, or commit performed. **Next:** rebuild when requested; manually validate the user's saved unit 19321 / Run 1 (run_id 32, assignment_id 18) using its saved analysis and screenshot. If the original source state is unchanged, queue all four recommendation-linked replacements and save together; reload to verify history/links and then perform the normal verification run. Do not replay physical changes already completed. A real SQL concurrency/integration check and packaged workflow check remain pending. |
 | 2026-11-13 / database maintenance at source `0b5730a` plus existing uncommitted work | **Applied and verified:** at the user's explicit request, renamed mislabeled unit `19314` to temporary serial `19314-D` in `localhost\SQLEXPRESS / LWBTestDB`. Stable identifiers remain unit_id=14, assignment_id=14, run_id=28 (Run 1), analysis_id=11. One guarded transaction updated UNITS.main_board_serial, IL_RUNS.measurement_hardware_json `$.switch.serial`, and REPLACEMENT_ANALYSES.result_details_json `$.source_snapshot.switch_serial`. The separate optical-switch record remains switch_id=13/serial `10047`. Preserved 39 measurements, one analysis/two recommendations, one assignment, zero replacements, and one timing session; no run purpose/status or measured values changed. Existing analysis fingerprint was retained, so analysis must be refreshed following the identity correction. A fresh read-only connection confirmed all three corrected identities, retained measurement count, and no remaining UNITS row named `19314`; that serial is now available for the actual unit. Initial sandbox SQL connection required an approved unrestricted Windows-authenticated retry. No application/hardware/U: changes or automated integration tests performed. **Next:** clear/reload any old UI context before testing actual `19314`; rename unit_id=14 from `19314-D` to its verified serial when the user supplies it. |

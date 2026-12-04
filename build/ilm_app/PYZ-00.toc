@@ -82,6 +82,10 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\application\\hardware_session.py',
    'PYMODULE'),
+  ('application.idle_live',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\application\\idle_live.py',
+   'PYMODULE'),
   ('application.live_controller',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\application\\live_controller.py',
@@ -145,6 +149,10 @@
   ('application.switch_band',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\application\\switch_band.py',
+   'PYMODULE'),
+  ('application.switch_firmware',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\application\\switch_firmware.py',
    'PYMODULE'),
   ('application.timing',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
@@ -470,6 +478,10 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\domain\\switch_band.py',
    'PYMODULE'),
+  ('domain.switch_firmware',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\domain\\switch_firmware.py',
+   'PYMODULE'),
   ('domain.timing',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\domain\\timing.py',
@@ -607,6 +619,14 @@
   ('hardware.santec_cli',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\hardware\\santec_cli.py',
+   'PYMODULE'),
+  ('hardware.santec_cli_transport',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\hardware\\santec_cli_transport.py',
+   'PYMODULE'),
+  ('hardware.santec_firmware',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\hardware\\santec_firmware.py',
    'PYMODULE'),
   ('hardware.session',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
@@ -1650,6 +1670,10 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\ui\\hardware_status.py',
    'PYMODULE'),
+  ('ui.idle_live_workflow',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\ui\\idle_live_workflow.py',
+   'PYMODULE'),
   ('ui.live_il_reading',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\ui\\live_il_reading.py',
@@ -1681,6 +1705,10 @@
   ('ui.switch_band_workflow',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\ui\\switch_band_workflow.py',
+   'PYMODULE'),
+  ('ui.switch_firmware',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\ui\\switch_firmware.py',
    'PYMODULE'),
   ('ui.switch_ip',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '

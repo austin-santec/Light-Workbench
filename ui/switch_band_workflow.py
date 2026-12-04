@@ -33,6 +33,8 @@ class SwitchBandWorkflowMixin:
         self._pending_band_start = None
         self._band_start_fresh = False
         self._band_start_generation += 1
+        if hasattr(self, "switch_firmware_controller"):
+            self._cancel_pending_firmware_start()
 
     def _band_state_changed(self):
         if not self._band_workflow_closed and hasattr(self, "start_hardware_button"):
@@ -282,6 +284,17 @@ class SwitchBandWorkflowMixin:
     def _resolve_failed_band_run(self):
         error, self._band_issue = self._band_issue, None
         if error is None:
+            return
+        if error.actual is None:
+            QMessageBox.warning(
+                self, "Could not verify operating band",
+                "This reading was not saved. The run requires %s, but its "
+                "current band could not be read.\n\n%s\n\n"
+                "Acquisition has stopped. Previously accepted measurements "
+                "remain saved. Check the connection, then select Start Run "
+                "to continue this run after band verification succeeds."
+                % (error.expected, error.detail or "No valid band response was received."),
+            )
             return
         if self._band_mismatch_choice(error.expected, error.actual) == "new":
             if self.run_data is not None:

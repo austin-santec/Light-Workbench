@@ -120,6 +120,7 @@ from domain.models import (
     ChannelMode,
     ConnectionState,
     DeviceCategory,
+    DeviceInfo,
     MeasurementPersistenceAcknowledgement,
     PendingMeasurementToken,
     ProvisionalMeasurement,
@@ -232,6 +233,9 @@ from ui.unit_notes import UnitNotesDialog
 from ui.operator_session import OperatorSessionDialog
 from ui.switch_band import SwitchBandPanel
 from ui.switch_band_workflow import SwitchBandWorkflowMixin
+from ui.switch_firmware import SwitchFirmwareWorkflowMixin
+from ui.idle_live_workflow import IdleLiveWorkflowMixin
+from application.idle_live import IDLE_LIVE_OWNER
 from domain.support_events import SupportEventCategory, SupportLogLevel
 from config.app_config import DEFAULT_PATHS
 from domain.measurement_timing import (
@@ -857,7 +861,7 @@ class ShortcutButton(QPushButton):
         self.setAccessibleName(str(title))
 
 
-class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
+class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWindow):
     reference_values_changed = pyqtSignal(float, float)
 
     def __init__(
@@ -877,6 +881,9 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
         self.operator_session = operator_session
         self.support_logger = support_logger or get_support_logging_service()
         self.current_run_workflow = None
+        self._hardware_connection_operation_active = False
+        self._hardware_identity_mismatch = False
+        self._connection_change_message = ""
         self._post_run_recommendation_prompt_workflow_id = None
         self._post_run_recommendation_prompted = False
         self._last_run_status_key = None
@@ -966,8 +973,12 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
             support_logger=self.support_logger,
         )
         self._init_band_workflow()
+        self._init_firmware_workflow()
         self.hardware_connection_manager.device_status_changed.connect(
             self._hardware_device_status_changed
+        )
+        self.hardware_connection_manager.connection_verified.connect(
+            self._hardware_connection_verified
         )
         self.hardware_connection_manager.snapshot_changed.connect(
             self._hardware_connection_snapshot_changed
@@ -1079,6 +1090,7 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
         )
         self._refresh_admin_branding()
         self._connect_hardware_controller()
+        self._init_idle_live()
         self._record_support(
             SupportEventCategory.APPLICATION,
             "application.main_window_ready",
@@ -1241,7 +1253,7 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
             required_measurement_categories.add(DeviceCategory.LASER_SOURCE)
         if (
             category in required_measurement_categories
-            and device_info.state == ConnectionState.DISCONNECTED
+            and device_info.state in {ConnectionState.DISCONNECTED, ConnectionState.ERROR}
             and previous_state in {ConnectionState.CONNECTED, ConnectionState.IN_USE}
         ):
             self.invalidate_reference(
@@ -1257,6 +1269,91 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
     def _handle_connected_measurement_capability(self, device_info):
         """Retained as a compatibility seam; hardware identity is not mode detection."""
         return None
+
+    def _hardware_connection_verified(
+        self, previous: DeviceInfo, current: DeviceInfo
+    ) -> None:
+        """Unload another unit before the manager publishes fresh autofill data."""
+        if self._band_workflow_closed:
+            return
+        if current.category in {DeviceCategory.POWER_METER, DeviceCategory.LASER_SOURCE}:
+            if previous.serial_number and (
+                previous.serial_number != current.serial_number
+                or previous.model != current.model
+            ):
+                self.invalidate_reference(
+                    "Reference invalidated because measurement hardware changed.",
+                    clear_all=True,
+                )
+            return
+        if current.category != DeviceCategory.OPTICAL_SWITCH:
+            return
+        serial = self.coc_exporter.normalise_serial(current.serial_number)
+        model = normalize_switch_model(current.model)
+        if not serial or model not in ("OSX-100", "OSX-150"):
+            return
+
+        # These observations and deferred starts belong to the previous check,
+        # even if the same board has rebooted and retained its USB address.
+        self._cancel_pending_band_start()
+        self.switch_band_controller.reset()
+        self.switch_firmware_controller.reset()
+        self._band_connection_key = None
+        self._firmware_connection_key = None
+        self._switch_ip_query_operation_id = ""
+
+        identities = []
+        if previous.serial_number:
+            identities.append((previous.serial_number, previous.model))
+        if self._connected_switch_serial:
+            identities.append((
+                self._connected_switch_serial, self._connected_switch_lookup_model
+            ))
+        if self.run_data is not None:
+            metadata = self.run_data.metadata
+            identities.append((
+                metadata.get("Main board serial", ""),
+                metadata.get("Part number", ""),
+            ))
+        identities.append((
+            self.hardware_main_board_serial.text(),
+            self.hardware_part_number.currentText(),
+        ))
+        changed_from = None
+        for old_serial, old_model in identities:
+            old_serial = self.coc_exporter.normalise_serial(old_serial)
+            old_model = normalize_switch_model(old_model)
+            if old_serial and (
+                old_serial.casefold() != serial.casefold()
+                or old_model in ("OSX-100", "OSX-150") and old_model != model
+            ):
+                changed_from = old_serial
+                break
+        self._hardware_identity_mismatch = False
+        if changed_from is not None:
+            if not self.clear_workspace(confirm=False):
+                self._hardware_identity_mismatch = True
+                self.statusBar().showMessage(
+                    "Finish the pending save, then use Connect Hardware again "
+                    "to load the new unit."
+                )
+                return
+            self._connected_switch_serial = ""
+            self._connected_switch_lookup_model = ""
+            self._connection_change_message = (
+                "Connected unit changed from %s to %s. Previous workspace cleared."
+                % (changed_from, serial)
+            )
+            self.statusBar().showMessage(self._connection_change_message, 10000)
+            self._record_support(
+                SupportEventCategory.WORKFLOW, "workspace.unit_changed",
+                unit_serial=serial, model=model, status="cleared",
+                details=self._connection_change_message,
+            )
+        if self.run_data is None and not self.hardware_main_board_serial.text().strip():
+            # Explicit verification can refill a manually cleared workspace even
+            # when the same connection is retained. Ordinary lease events cannot.
+            self._device_connection_states[current.category] = ConnectionState.CONNECTING
 
     def _handle_connected_switch_metadata(self, device_info):
         """Autofill setup metadata once for each real switch connection."""
@@ -1483,7 +1580,7 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
             self.hardware_status_panel.set_remote_mode_state(
                 _snapshot.remote_control_state,
                 connected=_snapshot.connected,
-                busy=bool(_snapshot.owner),
+                busy=bool(_snapshot.owner and _snapshot.owner != IDLE_LIVE_OWNER),
             )
         self._sync_reference_context()
         if self.run_data is None:
@@ -1497,6 +1594,9 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
 
     def _request_ilm_remote_mode(self, enabled: bool):
         """Request an OP815 local/remote transition through the manager."""
+        if self._yield_idle_live(lambda: self._request_ilm_remote_mode(enabled)):
+            return
+        self._idle_remote_pending = True
         self._record_support(
             SupportEventCategory.CONNECTION,
             "connection.measurement_remote_mode_requested",
@@ -1507,6 +1607,7 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
 
     def _measurement_remote_mode_finished(self, result):
         """Render the result of a non-disconnecting remote-mode transition."""
+        self._idle_remote_pending = False
         if result.error:
             QMessageBox.warning(
                 self,
@@ -1536,6 +1637,8 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
         run_available = (
             self.hardware_connection_manager.run_ready
             and not self.hardware_run_active
+            and not self._hardware_connection_operation_active
+            and not self._hardware_identity_mismatch
         )
         self.start_hardware_button.setEnabled(run_available)
         self.start_hardware_button.setToolTip(
@@ -1547,6 +1650,7 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
             self.hardware_connection_manager.measurement_ready
             and not self.hardware_run_active
             and self.reference_thread is None
+            and not self._hardware_connection_operation_active
         )
         self.calculate_reference_button.setEnabled(reference_available)
         self.calculate_reference_button.setToolTip(
@@ -1578,6 +1682,7 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
         if hasattr(self, "clear_workspace_action"):
             self.clear_workspace_action.setEnabled(
                 not self.hardware_run_active
+                and not self._hardware_connection_operation_active
                 and self.reference_thread is None
                 and not self._database_write_request_in_flight
                 and self.database_pending_measurement is None
@@ -1585,6 +1690,8 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
         self._refresh_void_run_control()
 
         self._refresh_band_controls()
+        self._refresh_firmware_controls()
+        self._sync_idle_live()
 
     def _set_run_purpose_editable(self, editable: bool):
         """Keep purpose immutable for loaded history and active runs."""
@@ -1644,6 +1751,7 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
     def _operator_session_busy(self) -> bool:
         return bool(
             self.hardware_run_active
+            or self._hardware_connection_operation_active
             or self.reference_controller.thread is not None
             or self.reference_controller.worker is not None
             or self._database_write_request_in_flight
@@ -1651,8 +1759,9 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
             or self._pending_timing_finish is not None
             or self._pending_timing_start is not None
             or self.switch_band_controller.busy
+            or self.switch_firmware_controller.busy
             or any(
-                self.hardware_connection_manager.snapshot(capability).owner
+                self.hardware_connection_manager.snapshot(capability).owner not in ("", IDLE_LIVE_OWNER)
                 for capability in HardwareCapability
             )
         )
@@ -1786,8 +1895,12 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
         self._set_run_purpose_editable(editable)
 
     def _hardware_connection_operation_finished(self, operation_name, results):
+        if self._band_workflow_closed:
+            return
+        self._hardware_connection_operation_active = False
         if hasattr(self, "connect_hardware_button"):
             self.connect_hardware_button.setEnabled(True)
+        self.set_open_csv_available(not self.hardware_run_active)
         failures = [
             "%s: %s" % (self._hardware_capability_label(capability), message)
             for capability, message in results.items()
@@ -1801,8 +1914,19 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
                 + "\n\n".join(failures),
             )
         else:
-            self.statusBar().showMessage("%s completed." % operation_name, 5000)
+            self.statusBar().showMessage(
+                self._connection_change_message or "%s completed." % operation_name, 10000
+            )
+        self._connection_change_message = ""
         self._update_hardware_readiness_controls()
+        if (
+            operation_name.startswith("Connect")
+            and HardwareCapability.OPTICAL_SWITCH in results
+            and not results[HardwareCapability.OPTICAL_SWITCH]
+            and self._band_connected()
+        ):
+            QTimer.singleShot(0, self.refresh_switch_band)
+            QTimer.singleShot(0, self.refresh_switch_firmware)
 
     @staticmethod
     def _hardware_capability_label(capability):
@@ -1813,14 +1937,22 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
         }.get(capability, str(capability))
 
     def _start_hardware_connection_operation(self, operation):
-        if self.hardware_run_active:
+        if self._yield_idle_live(lambda: self._start_hardware_connection_operation(operation)):
+            return
+        if self._operator_session_busy():
             QMessageBox.warning(
                 self,
-                "Hardware run active",
-                "Stop the current hardware run before changing connections.",
+                "Workspace is busy",
+                "Finish the active acquisition, reference calculation, hardware "
+                "tool, or pending save before changing connections.",
             )
             return
+        self._hardware_connection_operation_active = True
+        self._connection_change_message = ""
+        self._cancel_pending_band_start()
         self.connect_hardware_button.setEnabled(False)
+        self.set_open_csv_available(False)
+        self._update_hardware_readiness_controls()
         operation()
 
     def _create_switch_adapter(self):
@@ -1951,6 +2083,10 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
         self.unit_notes_action.setEnabled(self.database_workflow is not None)
         self.unit_notes_action.triggered.connect(self.show_unit_notes_lookup)
         tools_menu.addAction(self.unit_notes_action)
+        self.switch_firmware_action = QAction("Switch Firmware...", self)
+        self.switch_firmware_action.triggered.connect(self.show_switch_firmware)
+        self.switch_firmware_action.setEnabled(False)
+        tools_menu.addAction(self.switch_firmware_action)
         self.database_reports_action = QAction("Database Reports...", self)
         self.database_reports_action.setEnabled(self.database_workflow is not None)
         self.database_reports_action.triggered.connect(self.show_database_reports)
@@ -2466,6 +2602,13 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
         current_reading_header = QHBoxLayout()
         current_reading_header.addWidget(self.current_channel_label)
         current_reading_header.addStretch()
+        self.idle_live_checkbox = QCheckBox("Live preview")
+        self.idle_live_checkbox.setChecked(True)
+        self.idle_live_checkbox.setToolTip(
+            "Automatically cycle the ILM sources and wavelengths while idle. "
+            "Shows power until a valid session reference is available; never records data."
+        )
+        current_reading_header.addWidget(self.idle_live_checkbox)
         self.hardware_live_indicator = QLabel("● LIVE")
         self.hardware_live_indicator.setObjectName("live_indicator")
         self.hardware_live_indicator.setToolTip(
@@ -2674,6 +2817,10 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
 
         metadata_box = QGroupBox("Run information")
         metadata_layout = QFormLayout(metadata_box)
+        self.switch_firmware_button = QPushButton("Switch Firmware...")
+        self.switch_firmware_button.clicked.connect(self.show_switch_firmware)
+        self.switch_firmware_button.setEnabled(False)
+        metadata_layout.addRow(self.switch_firmware_button)
         self.metadata_labels = {}
         for key in (
             "Part number",
@@ -3051,6 +3198,7 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
         else:
             label = "Reference status: %s" % self.reference_session.reason
         self.reference_status_label.setText(label)
+        self._sync_idle_live()
 
     def _reference_values_changed_by_admin(self, *_values):
         if self._syncing_reference_widgets:
@@ -3392,6 +3540,8 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
 
     def show_timing_profiles(self):
         """Open the administrator-only production timing profile editor."""
+        if self._yield_idle_live(self.show_timing_profiles):
+            return
         if not self.admin_session.is_active:
             return
         if self.hardware_run_active:
@@ -3590,6 +3740,7 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
             if self.database_run_context is not None
             else None
         )
+        self._invalidate_idle_live()
         # Cancel any delayed Start Run queued behind band detection.
         self._cancel_pending_band_start()
         self._band_issue = None
@@ -3860,6 +4011,8 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
 
     def show_live_il_reading(self):
         """Open the meter-only live IL reader without touching run data."""
+        if self._yield_idle_live(self.show_live_il_reading):
+            return
         if self.hardware_run_active:
             QMessageBox.warning(
                 self,
@@ -4130,6 +4283,8 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
 
     def show_power_measurement_diagnostics(self):
         """Open the non-recording raw-power diagnostic tool."""
+        if self._yield_idle_live(self.show_power_measurement_diagnostics):
+            return
         if self.hardware_run_active:
             QMessageBox.warning(
                 self,
@@ -4202,6 +4357,8 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
 
     def calculate_reference(self):
         """Calculate references directly, without opening the Live IL window."""
+        if self._yield_idle_live(self.calculate_reference):
+            return
         if self.hardware_run_active:
             QMessageBox.warning(
                 self,
@@ -4782,6 +4939,8 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
 
     def load_comparison_run(self, _index):
         """Load or clear the read-only comparison run selected by the user."""
+        if self._hardware_connection_operation_active:
+            return
         selected_path = self.comparison_run_combo.currentData()
         if not selected_path:
             self.comparison_run_data = None
@@ -4950,6 +5109,9 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
 
     def load_selected_unit_run(self):
         """Load a numbered run for the unit identified in setup fields."""
+        if self._hardware_connection_operation_active:
+            self.statusBar().showMessage("Wait for hardware connection verification to finish.")
+            return
         if self.hardware_run_active:
             self.statusBar().showMessage("Stop the active hardware run first.")
             return
@@ -5009,10 +5171,15 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
         self.load_path(csv_path)
 
     def load_path(self, path: Path):
+        if self._hardware_connection_operation_active:
+            self.statusBar().showMessage("Wait for hardware connection verification to finish.")
+            return
+        self._invalidate_idle_live()
         self._cancel_pending_band_start()
         try:
             run_data = self.run_repository.load_csv(path)
         except (OSError, ValueError) as error:
+            self._sync_idle_live()
             QMessageBox.critical(self, "Could not open run", str(error))
             return
 
@@ -5794,6 +5961,7 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
 
     def _apply_database_run_context(self, context, *, update_setup=True):
         """Publish one committed database snapshot to existing UI consumers."""
+        self._invalidate_idle_live()
         if update_setup:
             self._cancel_pending_band_start()
             self._band_issue = None
@@ -6235,7 +6403,16 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
         return True
 
     def start_hardware(self, channels=None, retest=False):
+        if self._yield_idle_live(lambda: self.start_hardware(channels, retest)):
+            return
+        if self._hardware_connection_operation_active or self._hardware_identity_mismatch:
+            self.statusBar().showMessage(
+                "Verify the hardware connection before starting this run."
+            )
+            return
         if not self._band_start_gate(channels, retest):
+            return
+        if not self._firmware_start_gate(channels, retest):
             return
         try:
             return self._start_hardware(channels=channels, retest=retest)
@@ -6671,6 +6848,7 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
                         switch_model=self._connected_switch_model(),
                         last_reported_scpi_channel_count=int(physical_count),
                         firmware_version=switch_info.firmware_version or None,
+                        cli_firmware=self._cli_firmware_for_new_run(),
                     ),
                     "installed_by": self._operator_initials(),
                     "initial_channel_map": {
@@ -9518,13 +9696,32 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
         self.hardware_pending_token = token
 
     def set_open_csv_available(self, available):
-        available = available and self._pending_timing_finish is None
         """Keep CSV loading disabled while a hardware run owns the UI."""
+        available = (
+            available and self._pending_timing_finish is None
+            and not self._hardware_connection_operation_active
+        )
         self.open_csv_button.setEnabled(available)
         self.open_csv_action.setEnabled(available)
         self.load_run_button.setEnabled(available)
 
     def closeEvent(self, event):
+        self._idle_closing = True
+        self.idle_live.suspend()
+        if self.idle_live.busy:
+            event.ignore()
+            self.idle_live.when_idle(lambda: QTimer.singleShot(0, self.close))
+            return
+        try:
+            self._close_window_event(event)
+        finally:
+            if event.isAccepted():
+                self.idle_live.close()
+            else:
+                self._idle_closing = False
+                self._sync_idle_live()
+
+    def _close_window_event(self, event):
         if hasattr(self, "support_log_size_timer"):
             self.support_log_size_timer.stop()
         self._record_support(
@@ -9605,6 +9802,9 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
         )
         self._save_workspace_splitter_state()
         self._band_workflow_closed = True
+        self._firmware_closed = True
+        self._cancel_pending_firmware_start()
+        self.switch_firmware_controller.reset()
         self.switch_band_controller.reset()
         if self.support_logger is not None:
             self.support_logger.flush(0.5)
@@ -10000,7 +10200,7 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
 
         if self.replacement_analysis_stale:
             self.replacement_summary_label.setText(
-                "Saved analysis is stale because newer accepted measurements exist. "
+                "Saved analysis is stale because source data or analysis rules changed. "
                 "Run Analyze Replacements again to create a current snapshot."
             )
             return
@@ -10033,12 +10233,16 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
                 % int(result.get("valid_effective_channel_count", 0)),
                 "Verified replacements: %d" % verified,
                 "Replacements awaiting retest: %d" % awaiting,
-                "Remaining measured extras: %d"
+                "Unused physical ports (projected): %d"
                 % len(result.get("remaining_extras", ())),
             ]
             if result.get("review_issues"):
                 summary_lines.append(
                     "Review: " + "; ".join(result.get("review_issues", ()))
+                )
+            if result.get("low_loss_warnings"):
+                summary_lines.append(
+                    "Advisory: " + "; ".join(result["low_loss_warnings"])
                 )
             self.replacement_summary_label.setText("\n".join(summary_lines))
             # Continue below so recommendation details remain visible.
@@ -11048,7 +11252,7 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
             ("Missing channels", ", ".join(str(value) for value in result.get("missing_channels", ())) or "None"),
             ("Verified replacements", verified_count),
             ("Replacements awaiting retest", awaiting_count),
-            ("Remaining measured extras", len(result.get("remaining_extras", ()))),
+            ("Unused physical ports (projected)", len(result.get("remaining_extras", ()))),
             ("Required recommendations", required_count),
             ("Optional recommendations", optional_count),
             ("Optimization", str(status).replace("_", " ").title()),
@@ -11057,6 +11261,10 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
         )
         for label, value in summary_values:
             summary_layout.addRow(label + ":", QLabel(str(value)))
+        if result.get("low_loss_warnings"):
+            advisory = QLabel("; ".join(result["low_loss_warnings"]))
+            advisory.setWordWrap(True)
+            summary_layout.addRow("Low-loss advisory (nonblocking):", advisory)
         layout.addWidget(summary)
 
         recommendations = QGroupBox("Recommendations")
@@ -11094,6 +11302,38 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
         recommendation_table.horizontalHeader().setStretchLastSection(True)
         recommendation_layout.addWidget(recommendation_table)
         layout.addWidget(recommendations)
+
+        unused_rows = tuple(result.get("unused_physical_ports", ()))
+        unused_box = QGroupBox("Unused physical ports after recommended replacements")
+        unused_layout = QVBoxLayout(unused_box)
+        unused_layout.addWidget(QLabel(
+            "Projected changes require replacement recording and verification retesting. "
+            "Unused ports are not automatically designated as spares."
+        ))
+        unused_table = QTableWidget(len(unused_rows), 5)
+        unused_table.setObjectName("analysis_unused_physical_ports")
+        unused_table.setHorizontalHeaderLabels(
+            ["Physical port", "State", "IL (wavelength 1 / 2)", "Classification", "Source run"]
+        )
+        unused_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        for row, item in enumerate(unused_rows):
+            measurement = item.get("measurement") or {}
+            loss_text = (
+                "%.4f / %.4f" % (
+                    measurement["wavelength_1_il_db"], measurement["wavelength_2_il_db"]
+                ) if measurement else "Not measured"
+            )
+            values = (
+                item["physical_port"], item["state"].replace("_", " ").title(),
+                loss_text, item["classification"].replace("_", " ").title(),
+                measurement.get("run_number", "-"),
+            )
+            for column, value in enumerate(values):
+                unused_table.setItem(row, column, QTableWidgetItem(str(value)))
+        unused_table.resizeColumnsToContents()
+        unused_table.horizontalHeader().setStretchLastSection(True)
+        unused_layout.addWidget(unused_table)
+        layout.addWidget(unused_box)
 
         verification = QGroupBox("Replacement verification")
         verification_layout = QVBoxLayout(verification)
@@ -11158,6 +11398,7 @@ class MainWindow(SwitchBandWorkflowMixin, QMainWindow):
     def refresh_coc_controls(self):
         """Enable current-run and persisted-unit outputs independently."""
         self._refresh_band_controls()
+        self._refresh_firmware_controls()
         current_readings = bool(self.run_data and self.run_data.measurements)
         history_available = bool(
             self.run_data and self.run_data.measurement_attempts

@@ -27,6 +27,22 @@ loaded run, while the separate panel describes connected hardware. Loading a
 run never writes hardware. Run band is immutable across stop/continue/retest;
 changing band requires a separate run or restoring the original device band.
 Band metadata uses the existing hardware snapshot; no new table is needed.
+Automatic-readback runs verify band once per measurement save attempt, after
+locking the selected pair and before requesting persistence. Each save retry
+checks again; acquisition/live updates do not poll the band. Unavailable band
+readback blocks the save and stops acquisition with normal cleanup, then shows
+a communication-failure message separate from confirmed mismatch resolution.
+Accepted data and the existing run remain available for verified continuation.
+
+OSX-150 CLI firmware information uses `domain/switch_firmware.py`,
+`application/switch_firmware.py` and `ui/switch_firmware.py`. The read-only
+Tools/Run information Switch Firmware dialog distinguishes a current connection
+observation from the loaded run's historical snapshot and labels SCPI identity
+firmware separately. Its Refresh never saves to the database. Optional fw reads
+are serialized by the hardware manager and nonblocking for testing on failure;
+fresh observations are saved by new-run switch identity resolution. Generation
+and setup binding prevent late results from starting another unit or updating a
+historical switch. No credentials or Admin Mode are involved in reading firmware.
 
 The desktop composition and main window remain centered in `ilm_app.py`, with
 supporting application, domain, hardware, infrastructure, and UI packages.
@@ -232,6 +248,15 @@ It is kept independent of Qt, hardware adapters, and CSV/JSON file formats.
 Replacement events document changes performed outside Light Workbench; this
 workflow deliberately does not use `CLOSe?` or send mapping commands.
 
+Replacement analysis treats finite, nonnegative low-loss measurements as valid.
+The configured too-good limit produces an advisory, not a candidate exclusion,
+review-required result or invalid verification retest. Formal failure and
+optimization limits retain their existing meaning. The result dialog separately
+shows projected/recorded unused physical ports with their measured classification;
+a displaced failing port remains visible and is not described as a passing spare.
+Only explicitly recorded replacements change assignment routing, and matching
+post-replacement retests are still required for a verified pass and COC.
+
 Database hardware identity transitions are handled by the assignment workflow.
 The same active unit/switch pair is reused. A different pairing is confirmed
 once at Start Run, then one database transaction closes every affected active
@@ -413,6 +438,23 @@ session. This allows normal runs, reference calculation, Live IL, Red Light,
 and Power Diagnostics to reuse one connection without exposing native handles
 across worker threads or allowing simultaneous control.
 
+`application/idle_live.py` owns the non-recording idle preview scheduler and
+immutable reading context; `ui/idle_live_workflow.py` renders it in Current
+readings. The default-on, session-only `Live preview` checkbox permits one
+complete pair at a time on the hardware manager's executor, using the selected
+SM/MM configuration and active timing/averaging profile. Without an authorized
+matching session reference it displays power in dBm; with one it displays IL
+in dB. Historical run references never authorize the preview.
+
+Foreground meter tools, reference calculation, Start Run, connection changes,
+and local-mode requests suspend preview and resume their action only after the
+pending pair has cleaned up and released its lease. This handoff is asynchronous;
+the preview owner does not disable Start Run or reference controls. Context
+changes discard old replies. Clear Workspace retains the checkbox choice and
+can resume preview on the connected ILM. Preview updates do not create pending
+Write IL payloads, alter the table, or persist measurements. Acquisition errors
+stop automatic retries; the operator must reconnect or explicitly retry.
+
 The optional switch network-information capability is exposed through the
 persistent manager as an asynchronous `Tools > Get IP...` operation. It acquires
 a short-lived lease against the existing switch session, performs
@@ -519,6 +561,28 @@ deleting persisted data. It deliberately retains hardware-manager connections,
 database-health state, wavelength mode, settings, the current user/station,
 and the session-scoped reference bank. The action is unavailable while acquisition, reference
 calculation, or measurement persistence is active.
+
+Connect Hardware and its individual Connect actions now verify actual hardware
+instead of accepting a cached device object. A confirmed switch model/main-board
+serial change, including a mismatch with loaded run identity, automatically uses
+the same workspace unload without a confirmation prompt, then autofills the new
+main-board serial and starts its model-specific, read-only part-number lookup.
+The operator-entered physical switch serial is cleared, never inferred from the
+main-board identity. Same-unit verification retains loaded run data; failed
+discovery retains history but leaves the connection unavailable. No database
+run, assignment, measurement or replacement record is created or rewritten by
+this operation. Changing only an internal switch under the same main board is
+not detectable from this identity check.
+
+User/station, settings, wavelength mode, unaffected device sessions and valid
+meter references survive a switch-only swap. Confirmed meter/source replacement
+or connection loss invalidates references. Verification is blocked during active
+work or pending saves; Start Run and run loading are blocked while it is in
+flight. Connection-bound band/firmware observations and deferred starts are
+invalidated on a fresh switch verification, and old part-number results cannot
+repopulate a changed workspace. A matching in-flight part lookup is retained for
+the same unit. Database run loads remain synchronous; no asynchronous database
+load cache is introduced here.
 
 The Power Measurement Diagnostics dialog places its in-memory variation
 analysis beside the history table in a resizable splitter. The panel is

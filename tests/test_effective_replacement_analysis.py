@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import uuid4
@@ -184,7 +185,7 @@ class EffectiveReplacementProjectionTests(unittest.TestCase):
         self.assertEqual(verified.analysis_result["result_status"], RESULT_OPTIMIZED)
         self.assertNotIn(3, [item.record.physical_port for item in verified.extra_measurements])
 
-    def test_too_good_front_panel_measurement_requires_review(self):
+    def test_low_loss_front_panel_measurement_is_valid_with_advisory(self):
         context = run(1, 1)
         rows = (
             measurement(1, context, 1, 1, 0.3),
@@ -194,9 +195,10 @@ class EffectiveReplacementProjectionTests(unittest.TestCase):
         result = self.project(context, (context,), rows)
 
         self.assertEqual(
-            result.analysis_result["result_status"], RESULT_REVIEW_REQUIRED
+            result.analysis_result["result_status"], RESULT_OPTIMIZED
         )
-        self.assertIn("Too-good front-panel", result.review_issues[-1])
+        self.assertFalse(result.review_issues)
+        self.assertTrue(result.analysis_result["low_loss_warnings"])
 
     def test_warning_without_candidate_passes_without_viable_optimization(self):
         context = run(1, 1)
@@ -248,7 +250,7 @@ class EffectiveReplacementProjectionTests(unittest.TestCase):
         cases = (
             (2.3, "verified_optimization_warning", RESULT_PASS_NO_VIABLE_OPTIMIZATION),
             (2.7, "verified_failing", RESULT_FAIL_NO_VIABLE_RECOVERY),
-            (0.3, "invalid_retest", RESULT_REVIEW_REQUIRED),
+            (0.3, "verified_passing", RESULT_OPTIMIZED),
         )
         for offset, (loss, state, expected_status) in enumerate(cases, start=4):
             with self.subTest(state=state):
@@ -357,6 +359,81 @@ class EffectiveReplacementProjectionTests(unittest.TestCase):
         second = self.project(context, (context,), rows)
         self.assertEqual(first.fingerprint, second.fingerprint)
         self.assertEqual(len(first.fingerprint), 64)
+
+    def test_36_channel_low_loss_extra_preserves_displaced_failing_port(self):
+        context = replace(run(1, 1), front_panel_channel_count=36)
+        rows = [measurement(ch, context, ch, ch, 0.3) for ch in range(1, 37)]
+        rows[25] = replace(rows[25], wavelength_1_il_db=Decimal("7.3180"),
+                           wavelength_2_il_db=Decimal("5.8794"))
+        rows.append(replace(measurement(37, context, 37, 37, 0.3004),
+                            wavelength_2_il_db=Decimal("0.8053")))
+        result = self.project(context, (context,), rows,
+                              mapping={ch: ch for ch in range(1, 37)})
+        self.assertEqual(result.analysis_result["result_status"], RESULT_RECOMMENDATIONS_AVAILABLE)
+        recommendation, = result.analysis_result["recommendations"]
+        self.assertEqual((recommendation["logical_channel"], recommendation["candidate_physical_port"]), (26, 37))
+        self.assertAlmostEqual(recommendation["improvement_db"], 6.5127)
+        self.assertEqual(result.analysis_result["remaining_extras"], [26])
+        displaced, = result.analysis_result["unused_physical_ports"]
+        self.assertEqual((displaced["physical_port"], displaced["classification"]), (26, "failing"))
+        self.assertEqual(displaced["state"], "projected_displaced")
+        self.assertEqual(displaced["measurement"]["measurement_id"], 26)
+        self.assertEqual(result.analysis_result["bottom_spares"], [])
+        self.assertFalse(result.review_issues)
+
+    def test_displaced_inventory_survives_recording_and_low_loss_verification(self):
+        first, second = run(1, 1), run(2, 2)
+        rows = (measurement(1, first, 1, 1, 0),
+                measurement(2, first, 2, 2, 2.7),
+                measurement(3, first, 3, 3, 0.3))
+        change = ReplacementRecord(
+            7, 5, 2, 2, 3, "High loss", "AT",
+            first.run_ended_at_utc + timedelta(minutes=1), related_run_id=1,
+        )
+        waiting = self.project(first, (first,), rows, replacements=(change,))
+        self.assertEqual(waiting.analysis_result["result_status"], RESULT_VERIFICATION_REQUIRED)
+        self.assertEqual(waiting.analysis_result["remaining_extras"], [2])
+        retest = measurement(4, second, 2, 3, 0.3)
+        verified = self.project(second, (first, second), rows + (retest,), replacements=(change,))
+        self.assertEqual(verified.analysis_result["result_status"], RESULT_OPTIMIZED)
+        self.assertEqual(verified.verifications[-1].state, "verified_passing")
+        self.assertEqual(verified.analysis_result["remaining_extras"], [2])
+        self.assertEqual(verified.analysis_result["unused_physical_ports"][0]["classification"], "failing")
+
+    def test_newest_invalid_extra_never_falls_back_to_old_passing_value(self):
+        context = run(1, 1)
+        base = [measurement(1, context, 1, 1, 1), measurement(2, context, 2, 2, 2.7),
+                measurement(3, context, 3, 3, 0.3)]
+        for value in (Decimal("-0.1"), Decimal("NaN"), Decimal("Infinity")):
+            with self.subTest(value=value):
+                invalid = measurement(4, context, 3, 3, 0.3, minute=2)
+                # Corrupted/legacy input cannot be constructed through the normal
+                # validated database record boundary; inject it for defense coverage.
+                object.__setattr__(invalid, "wavelength_1_il_db", value)
+                result = self.project(context, (context,), base + [invalid])
+                self.assertEqual(result.analysis_result["recommendations"], [])
+                self.assertEqual(result.analysis_result["result_status"], RESULT_REVIEW_REQUIRED)
+                self.assertFalse(result.extra_measurements)
+
+    def test_low_loss_warning_cannot_hide_failure_at_other_wavelength(self):
+        context = run(1, 1)
+        rows = [measurement(1, context, 1, 1, 0.3),
+                measurement(2, context, 2, 2, 2.7),
+                replace(measurement(3, context, 3, 3, 0.3),
+                        wavelength_2_il_db=Decimal("3.0"))]
+        result = self.project(context, (context,), rows)
+        self.assertEqual(result.analysis_result["recommendations"], [])
+        self.assertEqual(result.analysis_result["result_status"], RESULT_FAIL_NO_VIABLE_RECOVERY)
+        self.assertFalse(result.review_issues)
+
+    def test_rules_version_changes_source_fingerprint(self):
+        context = run(1, 1)
+        rows = [measurement(1, context, 1, 1, 1), measurement(2, context, 2, 2, 1)]
+        from unittest.mock import patch
+        first = self.project(context, (context,), rows)
+        with patch("domain.effective_replacement_analysis.REPLACEMENT_ANALYSIS_RULES_VERSION", 1):
+            old = self.project(context, (context,), rows)
+        self.assertNotEqual(first.fingerprint, old.fingerprint)
 
     def test_source_snapshot_includes_superseded_attempts(self):
         context = run(1, 1)

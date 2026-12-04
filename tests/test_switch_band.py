@@ -14,7 +14,9 @@ from PyQt5.QtWidgets import QApplication, QLabel, QPushButton
 from application.hardware_connection import HardwareConnectionManager
 from application.measurement_worker import MeasurementWorker
 from application.switch_band import SwitchBandController
-from domain.models import PendingMeasurementToken, ProvisionalMeasurement
+from domain.models import (
+    MeasurementPersistenceAcknowledgement, PendingMeasurementToken, ProvisionalMeasurement,
+)
 from domain.operator_session import OperatorSession
 from domain.switch_band import (
     BandConnectionError, BandVerificationError, SwitchBandState,
@@ -381,6 +383,53 @@ class BandWorkflowTests(unittest.TestCase):
         self.assertEqual(window.run_data.metadata["Operating band"], "O band")
         self.assertIsNone(window.hardware_pending_reading)
 
+    def test_unavailable_band_shows_read_failure_without_mismatch_choices(self):
+        window = self.window()
+        window.run_data = RunData(Path("test.csv"), [], {"Operating band": "O band"})
+        run_number = window.hardware_run_number.value()
+        window._band_verification_failed(
+            BandVerificationError("O band", None, "timed out")
+        )
+        with patch("ui.switch_band_workflow.QMessageBox.warning") as warning, patch.object(
+            window, "_band_mismatch_choice"
+        ) as mismatch, patch.object(window.switch_band_controller, "request") as request:
+            window._resolve_failed_band_run()
+        mismatch.assert_not_called()
+        request.assert_not_called()
+        self.assertEqual(warning.call_args.args[1], "Could not verify operating band")
+        self.assertIn("This reading was not saved", warning.call_args.args[2])
+        self.assertIn("timed out", warning.call_args.args[2])
+        self.assertIn("Previously accepted measurements", warning.call_args.args[2])
+        self.assertEqual(window.hardware_run_number.value(), run_number)
+        self.assertEqual(window.run_data.metadata["Operating band"], "O band")
+
+    def test_confirmed_mismatch_retains_resolution_choices(self):
+        window = self.window()
+        window._band_issue = BandVerificationError("O band", "C band")
+        with patch.object(window, "_band_mismatch_choice") as mismatch, patch(
+            "ui.switch_band_workflow.QMessageBox.warning"
+        ) as warning:
+            window._resolve_failed_band_run()
+        mismatch.assert_called_once_with("O band", "C band")
+        warning.assert_not_called()
+
+    def test_new_continue_and_retest_require_fresh_detection(self):
+        for mode in ("new", "continue", "retest"):
+            with self.subTest(mode=mode):
+                window = self.window()
+                if mode != "new":
+                    window.run_data = RunData(
+                        Path("test.csv"), [], {"Operating band": "O band"}
+                    )
+                window.switch_band_controller.state = SwitchBandState(
+                    "current_and_default", 0, 0
+                )
+                with patch.object(window, "_band_connected", return_value=True), patch.object(
+                    window.switch_band_controller, "request"
+                ) as request:
+                    self.assertFalse(window._band_start_gate([1], mode == "retest"))
+                request.assert_called_once_with()
+
     def test_ui_database_retry_goes_back_through_band_guard(self):
         window = self.window()
         token = PendingMeasurementToken("retry", uuid4(), 1, 1, 1)
@@ -411,9 +460,147 @@ class BandWorkflowTests(unittest.TestCase):
 
 
 class BandAcquisitionTests(unittest.TestCase):
+    @staticmethod
+    def acknowledge(worker, sample):
+        token = sample.token
+        worker.acknowledge_persisted_measurement(MeasurementPersistenceAcknowledgement(
+            operation_id=token.operation_id, measurement_uuid=token.measurement_uuid,
+            run_id=token.run_id, logical_channel=token.logical_channel,
+            physical_port=token.physical_port, attempt_number=1,
+        ))
+
+    def test_live_updates_never_check_band_until_write(self):
+        meter, switch = worker_fakes.FakePowerMeter(), worker_fakes.FakeSwitch()
+        switch.read_current_band = MagicMock(return_value=0)
+        worker = MeasurementWorker(
+            meter, switch, [1], {1310: 0.0, 1550: 0.0},
+            expected_operating_band="O band", persistence_run_id=1,
+            live_write_mode=True, live_write_interval=0,
+        )
+        samples, persisted, failures, check_counts = [], [], [], []
+
+        def sample_ready(sample):
+            samples.append(sample)
+            check_counts.append(switch.read_current_band.call_count)
+            if len(samples) == 4:
+                worker.write_current(sample)
+
+        def persist(sample):
+            persisted.append(sample)
+            self.acknowledge(worker, sample)
+
+        worker.provisional_measurement_ready.connect(sample_ready)
+        worker.persistence_requested.connect(persist)
+        worker.failed.connect(failures.append)
+        worker.run()
+        self.assertEqual(failures, [])
+        self.assertEqual(check_counts, [0, 0, 0, 0])
+        self.assertEqual(persisted, [samples[-1]])
+        switch.read_current_band.assert_called_once_with()
+
+    def test_normal_channels_each_check_once_at_save(self):
+        switch = worker_fakes.FakeSwitch()
+        switch.read_current_band = MagicMock(return_value=0)
+        worker = MeasurementWorker(
+            worker_fakes.FakePowerMeter(), switch, [1, 2], {1310: 0.0, 1550: 0.0},
+            expected_operating_band="O band", persistence_run_id=1,
+        )
+        checks_before_write, persisted, failures = [], [], []
+
+        def sample_ready(sample):
+            checks_before_write.append(switch.read_current_band.call_count)
+            worker.write_current(sample)
+
+        def persist(sample):
+            persisted.append(sample)
+            self.acknowledge(worker, sample)
+
+        worker.operator_required.connect(lambda *_: worker.continue_current())
+        worker.provisional_measurement_ready.connect(sample_ready)
+        worker.persistence_requested.connect(persist)
+        worker.failed.connect(failures.append)
+        worker.run()
+        self.assertEqual(failures, [])
+        self.assertEqual(checks_before_write, [0, 1])
+        self.assertEqual([sample.token.logical_channel for sample in persisted], [1, 2])
+        self.assertEqual(switch.read_current_band.call_count, 2)
+
+    def test_stopping_live_updates_without_writing_never_checks_band(self):
+        switch = worker_fakes.FakeSwitch()
+        switch.read_current_band = MagicMock(side_effect=AssertionError("Unexpected band poll"))
+        worker = MeasurementWorker(
+            worker_fakes.FakePowerMeter(), switch, [1], {1310: 0.0, 1550: 0.0},
+            expected_operating_band="O band", persistence_run_id=1,
+            live_write_mode=True, live_write_interval=0,
+        )
+        samples, persisted, failures = [], [], []
+
+        def sample_ready(sample):
+            samples.append(sample)
+            if len(samples) == 3:
+                worker.stop()
+
+        worker.provisional_measurement_ready.connect(sample_ready)
+        worker.persistence_requested.connect(persisted.append)
+        worker.failed.connect(failures.append)
+        worker.run()
+        self.assertEqual(len(samples), 3)
+        self.assertEqual(persisted, [])
+        self.assertEqual(failures, [])
+        switch.read_current_band.assert_not_called()
+
+    def test_extra_port_save_checks_once_and_propagates_band_failures(self):
+        for method in ("scpi_mapped", "cli_direct"):
+            for outcome in ("matching", "mismatch", "timeout"):
+                with self.subTest(method=method, outcome=outcome):
+                    switch = worker_fakes.ExtraPortSwitch()
+                    switch.read_current_band = MagicMock(return_value=0)
+                    if outcome == "mismatch":
+                        switch.read_current_band.return_value = 1
+                    elif outcome == "timeout":
+                        switch.read_current_band.side_effect = TimeoutError("timed out")
+                    worker = MeasurementWorker(
+                        worker_fakes.FakePowerMeter(), switch, [],
+                        {1310: 0.0, 1550: 0.0}, expected_operating_band="O band",
+                        persistence_run_id=1, extra_channel_routing_method=method,
+                    )
+                    samples, persisted, issues, checks_before_write = [], [], [], []
+
+                    def sample_ready(sample):
+                        samples.append(sample)
+                        checks_before_write.append(switch.read_current_band.call_count)
+                        worker.write_current(sample)
+
+                    def persist(sample):
+                        persisted.append(sample)
+                        self.acknowledge(worker, sample)
+
+                    worker.operator_required.connect(lambda *_: worker.continue_current())
+                    worker.provisional_measurement_ready.connect(sample_ready)
+                    worker.persistence_requested.connect(persist)
+                    worker.extra_port_issue.connect(lambda *args: issues.append(args))
+                    measure = (
+                        worker._run_scpi_extra_candidate if method == "scpi_mapped"
+                        else worker._run_extra_candidate
+                    )
+                    if outcome == "matching":
+                        self.assertEqual(measure(3), "written")
+                        self.assertEqual(persisted, samples)
+                    else:
+                        with self.assertRaises(BandVerificationError) as caught:
+                            measure(3)
+                        self.assertEqual(
+                            caught.exception.actual, "C band" if outcome == "mismatch" else None
+                        )
+                        self.assertEqual(persisted, [])
+                    self.assertEqual(len(samples), 1)
+                    self.assertEqual(checks_before_write, [0])
+                    self.assertEqual(issues, [])
+                    switch.read_current_band.assert_called_once_with()
+
     def test_band_change_before_write_discards_sample_and_cleans_up(self):
         meter, switch = worker_fakes.FakePowerMeter(), worker_fakes.FakeSwitch()
-        switch.read_current_band = MagicMock(side_effect=[0, 1])
+        switch.read_current_band = MagicMock(return_value=1)
         worker = MeasurementWorker(meter, switch, [1], {1310: 0.0, 1550: 0.0},
                                    expected_operating_band="O band", persistence_run_id=1)
         worker.operator_required.connect(lambda *_: worker.continue_current())
@@ -425,6 +612,35 @@ class BandAcquisitionTests(unittest.TestCase):
         self.assertEqual(persisted, [])
         self.assertEqual(len(errors), 1)
         self.assertEqual(errors[0].actual, "C band")
+        self.assertTrue(meter.closed)
+        self.assertTrue(switch.closed)
+        switch.read_current_band.assert_called_once_with()
+
+    def test_timeout_before_write_blocks_persistence_and_cleans_up(self):
+        meter, switch = worker_fakes.FakePowerMeter(), worker_fakes.FakeSwitch()
+        switch.read_current_band = MagicMock(side_effect=TimeoutError("timed out"))
+        worker = MeasurementWorker(
+            meter, switch, [1], {1310: 0.0, 1550: 0.0},
+            expected_operating_band="O band", persistence_run_id=1,
+        )
+        samples, persisted, errors = [], [], []
+
+        def sample_ready(sample):
+            samples.append(sample)
+            worker.write_current(sample)
+
+        worker.operator_required.connect(lambda *_: worker.continue_current())
+        worker.provisional_measurement_ready.connect(sample_ready)
+        worker.persistence_requested.connect(persisted.append)
+        worker.band_verification_failed.connect(errors.append)
+        worker.run()
+        self.assertEqual(len(samples), 1)
+        self.assertEqual(persisted, [])
+        self.assertEqual(len(errors), 1)
+        self.assertIsNone(errors[0].actual)
+        self.assertEqual(errors[0].detail, "timed out")
+        self.assertIn("Could not verify operating band", str(errors[0]))
+        switch.read_current_band.assert_called_once_with()
         self.assertTrue(meter.closed)
         self.assertTrue(switch.closed)
 
@@ -442,6 +658,7 @@ class BandAcquisitionTests(unittest.TestCase):
             with self.assertRaises(BandVerificationError):
                 worker._wait_for_persistence_ack(token)
         self.assertEqual(emitted, [provisional])
+        self.assertEqual(switch.read_current_band.call_count, 2)
 
     def test_manual_mode_does_not_claim_or_require_readback(self):
         switch = worker_fakes.FakeSwitch()

@@ -665,7 +665,8 @@ class MeasurementWorker(QObject):
         self._raise_if_stopped()
 
         while True:
-            self._verify_run_band()
+            # Live/repeated readings are provisional. Verify the run band only
+            # after a write decision locks a sample, immediately before saving.
             wavelengths = self.measurement_configuration.opm_wavelengths_nm
             first_wavelength, second_wavelength = wavelengths
             measurement_uuid = uuid.uuid4()
@@ -1365,6 +1366,10 @@ class MeasurementWorker(QObject):
                 emit_progress=False,
                 extra_port=True,
             )
+        except BandVerificationError:
+            # Band failures use the run-level cleanup and resolution flow,
+            # not the missing/invalid extra-port optical-signal prompt.
+            raise
         except Exception as error:
             return self._extra_issue_decision(
                 logical_channel,
@@ -1573,6 +1578,8 @@ class MeasurementWorker(QObject):
                 emit_progress=False,
                 extra_port=True,
             )
+        except BandVerificationError:
+            raise
         except Exception as error:
             return self._extra_issue_decision(
                 candidate,

@@ -42,6 +42,7 @@ from domain.database_records import (
     require_utc,
 )
 from domain.run_purpose import VALID_RUN_PURPOSES
+from domain.replacements import REPLACEMENT_ANALYSIS_RULES_VERSION
 from domain.unit_notes import (
     UnitNotesConflictError,
     UnitNotesNotFoundError,
@@ -156,6 +157,7 @@ class InMemoryRepositories(MemoryRunSessions):
                 switch_model=model,
                 last_reported_scpi_channel_count=count,
                 firmware_version=spec.firmware_version,
+                cli_firmware=(spec.cli_firmware if spec.cli_firmware is not None else existing.cli_firmware),
             )
             self.switches[existing.switch_id] = updated
             return updated
@@ -166,6 +168,7 @@ class InMemoryRepositories(MemoryRunSessions):
             count,
             spec.firmware_version,
             spec.notes,
+            spec.cli_firmware,
         )
         self.switches[record.switch_id] = record
         return record
@@ -907,6 +910,10 @@ class InMemoryRepositories(MemoryRunSessions):
                     )
                 if spec.source_recommendation_id not in validated_recommendation_ids:
                     try:
+                        if analysis.result_details.get("source_snapshot", {}).get(
+                            "analysis_rules_version"
+                        ) != REPLACEMENT_ANALYSIS_RULES_VERSION:
+                            raise ValueError("Analysis rules changed; calculate a new analysis")
                         self._validate_analysis_source_snapshot(
                             source_run,
                             analysis.result_details.get("source_snapshot", {}),
@@ -1419,6 +1426,10 @@ class InMemoryRepositories(MemoryRunSessions):
             if recommendation is None:
                 raise ValueError("Source replacement recommendation does not exist")
             analysis = self.replacement_analyses[recommendation.analysis_id]
+            if analysis.result_details.get("source_snapshot", {}).get(
+                "analysis_rules_version"
+            ) != REPLACEMENT_ANALYSIS_RULES_VERSION:
+                raise ValueError("Source replacement recommendation is stale: analysis rules changed")
             source_run = self.runs.get(analysis.run_id)
             if source_run is None or source_run.assignment_id != spec.assignment_id:
                 raise ValueError("Source replacement recommendation belongs to another assignment")

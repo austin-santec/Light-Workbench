@@ -126,7 +126,7 @@ class SqlRepositoryNotesStatementTests(unittest.TestCase):
         self.assertEqual(record.notes, "Keep")
 
     def test_switch_identity_refresh_update_does_not_write_notes(self):
-        cursor = _FakeCursor([(3,), (3, "SW-1", "OSX-150", 4, None, "Keep")])
+        cursor = _FakeCursor([(3,), (3, "SW-1", "OSX-150", 4, None, "Keep", None)])
         SqlRepositories(_FakeFactory(cursor)).get_or_create(
             SwitchSpec("SW-1", "OSX-150", 4)
         )

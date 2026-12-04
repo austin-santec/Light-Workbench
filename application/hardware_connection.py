@@ -19,6 +19,7 @@ from domain.models import ConnectionState, DeviceCategory, DeviceInfo
 from hardware.device_identity import device_info_for
 from hardware.factory import HardwareFactory
 from domain.support_events import SupportEventCategory, SupportLogLevel
+from application.idle_live import IDLE_LIVE_OWNER, IdleLiveContext
 
 
 class HardwareConnectionManager(QObject):
@@ -32,8 +33,10 @@ class HardwareConnectionManager(QObject):
     device_status_changed = pyqtSignal(object)
     snapshot_changed = pyqtSignal(object)
     operation_finished = pyqtSignal(str, object)
+    connection_verified = pyqtSignal(object, object)
     switch_ip_query_finished = pyqtSignal(str, object, object)
     switch_band_operation_finished = pyqtSignal(str, str, object, object)
+    switch_firmware_query_finished = pyqtSignal(str, object, object)
     measurement_remote_mode_finished = pyqtSignal(object)
 
     def __init__(self, hardware_factory: HardwareFactory, parent=None, support_logger=None):
@@ -85,7 +88,7 @@ class HardwareConnectionManager(QObject):
     @property
     def measurement_ready(self) -> bool:
         return all(
-            self.snapshot(capability).available
+            self._available_for_foreground(capability)
             and self.snapshot(capability).remote_ready
             for capability in self.required_measurement_capabilities()
         )
@@ -97,9 +100,49 @@ class HardwareConnectionManager(QObject):
     @property
     def run_ready(self) -> bool:
         return all(
-            self.snapshot(capability).available
+            self._available_for_foreground(capability)
             for capability in self.required_run_capabilities()
         )
+
+    def _available_for_foreground(self, capability: HardwareCapability) -> bool:
+        snapshot = self.snapshot(capability)
+        return snapshot.connected and snapshot.owner in ("", IDLE_LIVE_OWNER)
+
+    def read_idle_preview(self, context: IdleLiveContext, cancelled: threading.Event) -> Future:
+        """Read one pair through the existing owner executor; never connect or save."""
+        return self._submit(self._read_idle_preview, context, cancelled)
+
+    def _read_idle_preview(self, context, cancelled):
+        capability = HardwareCapability.MEASUREMENT
+        info = self.snapshot(capability).device_info
+        identity = (info.model, info.serial_number, info.resource_address)
+        if cancelled.is_set() or identity != context.device_key[:3]:
+            return None
+        token = object()
+        self._acquire(capability, token, IDLE_LIVE_OWNER, False)
+        try:
+            if cancelled.is_set():
+                return None
+            self.invoke_optional(capability, token, "configure_measurement", context.configuration)
+            self.invoke_optional(capability, token, "configure_timing", context.timing)
+            self.invoke_optional(
+                capability, token, "set_trace_metadata", workflow_type="idle_live_preview",
+                workflow_id="", run_id=None, run_number=None, unit_serial="", switch_serial="",
+            )
+            self.invoke_optional(
+                capability, token, "set_trace_context", method="idle_live_preview",
+                acquisition_method="idle_preview", measurement_id=None, operation_id=None,
+                logical_channel=None, physical_port=None, channel=None,
+                reference_1310_dbm=None, reference_1550_dbm=None,
+                reference_850_dbm=None, reference_1300_dbm=None, reference_power_dbm=None,
+            )
+            if cancelled.is_set():
+                return None
+            # OP815's existing two-wavelength method restores wavelength and turns
+            # sources off in its finally path before returning or raising.
+            return self.invoke(capability, token, "measure_both_wavelengths")
+        finally:
+            self._release(capability, token)
 
     def connect_all(self) -> Future:
         return self._connect_capabilities(
@@ -176,6 +219,29 @@ class HardwareConnectionManager(QObject):
             return self.invoke(capability, owner_token, "change_band", operation, value)
         finally:
             self._release(capability, owner_token)
+
+    def request_switch_firmware(self, operation_id: str) -> Future:
+        """Collect optional fw information on the hardware executor."""
+        future = self._submit(self._query_switch_firmware)
+
+        def notify(completed):
+            try:
+                result, error = completed.result(), None
+            except Exception as caught:
+                result, error = None, caught
+            self.switch_firmware_query_finished.emit(operation_id, result, error)
+
+        future.add_done_callback(notify)
+        return future
+
+    def _query_switch_firmware(self):
+        token = object()
+        capability = HardwareCapability.OPTICAL_SWITCH
+        self._acquire(capability, token, "Read switch firmware", connect_if_needed=False)
+        try:
+            return self.invoke(capability, token, "get_cli_firmware")
+        finally:
+            self._release(capability, token)
 
     def disconnect_all(self) -> Future:
         return self._disconnect_capabilities(
@@ -263,9 +329,19 @@ class HardwareConnectionManager(QObject):
             details=", ".join(item.value for item in capabilities),
         )
         results = {}
+        with self._lock:
+            busy = sorted(set(self._owner_labels.values()))
+        if busy:
+            message = (
+                "Finish or close %s before verifying hardware connections."
+                % ", ".join(busy)
+            )
+            results = {capability: message for capability in capabilities}
+            self.operation_finished.emit(operation_name, results)
+            return results
         for capability in capabilities:
             try:
-                self._ensure_connected(capability)
+                self._verify_or_connect(capability)
                 results[capability] = ""
             except Exception as error:
                 results[capability] = str(error)
@@ -318,10 +394,52 @@ class HardwareConnectionManager(QObject):
             return self.hardware_factory.create_laser_source()
         return self.hardware_factory.create_switch()
 
-    def _ensure_connected(self, capability: HardwareCapability):
+    def _verify_or_connect(self, capability: HardwareCapability):
+        """Only explicit Connect requests probe or replace an idle session."""
+        with self._lock:
+            device = self._devices.get(capability)
+            previous = self._infos[capability]
+        if device is not None:
+            verifier = getattr(device, "verify_connection", None)
+            try:
+                if verifier is None:
+                    raise HardwareNotReadyError(
+                        "This adapter requires a fresh connection check."
+                    )
+                info = verifier()
+                if (
+                    not isinstance(info, DeviceInfo)
+                    or info.state != ConnectionState.CONNECTED
+                    or info.category != self._category_for(capability)
+                ):
+                    raise HardwareNotReadyError(
+                        "Hardware did not confirm a connected identity."
+                    )
+            except Exception as error:
+                self._record(
+                    SupportEventCategory.CONNECTION, "connection.verification_failed",
+                    level=SupportLogLevel.WARNING, capability=capability.value,
+                    error_message=str(error), status="reconnecting",
+                )
+                # Disconnect publishes loss before discovery and never reuses the
+                # stale object. A cleanup failure remains an error, not readiness.
+                self._disconnect(capability)
+            else:
+                self.connection_verified.emit(previous, info)
+                with self._lock:
+                    self._remote_control_states[capability] = (
+                        self._remote_control_state_for_device(capability, device)
+                    )
+                    self._set_info_locked(capability, info)
+                self._record_device("connection.verified", capability, info)
+                return device
+        return self._ensure_connected(capability, explicit=True)
+
+    def _ensure_connected(self, capability: HardwareCapability, *, explicit=False):
         with self._lock:
             if capability in self._devices:
                 return self._devices[capability]
+            previous = self._infos[capability]
             self._set_info_locked(
                 capability,
                 self._infos[capability].with_state(ConnectionState.CONNECTING),
@@ -368,6 +486,8 @@ class HardwareConnectionManager(QObject):
         with self._lock:
             self._devices[capability] = device
             self._remote_control_states[capability] = remote_state
+            if explicit:
+                self.connection_verified.emit(previous, info)
             self._set_info_locked(capability, info)
         self._record_device("connection.connected", capability, info)
         return device
@@ -582,7 +702,7 @@ class HardwareConnectionManager(QObject):
         except Exception as error:
             # A rejected/unsupported CLI register or TCP failure must not tear
             # down the otherwise usable USB/SCPI connection (manual fallback).
-            if method_name not in {"get_band_state", "change_band", "read_current_band"} or getattr(
+            if method_name not in {"get_band_state", "change_band", "read_current_band", "get_cli_firmware"} or getattr(
                 error, "communication_failure", False
             ):
                 self._mark_failed(capability, device, error)

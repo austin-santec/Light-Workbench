@@ -43,6 +43,7 @@ from domain.unit_notes import (
     normalise_notes,
     notes_match,
 )
+from domain.replacements import REPLACEMENT_ANALYSIS_RULES_VERSION
 from infrastructure.database.connection import DatabaseConnectionFactory
 from infrastructure.database.run_sessions import SqlRunSessions
 
@@ -160,14 +161,15 @@ class SqlRepositories(SqlRunSessions):
                     """
                     INSERT INTO dbo.SWITCHES (
                         switch_serial, switch_model, firmware_version,
-                        last_reported_scpi_channel_count, notes
-                    ) OUTPUT INSERTED.switch_id VALUES (?, ?, ?, ?, ?)
+                        last_reported_scpi_channel_count, notes, cli_firmware_json
+                    ) OUTPUT INSERTED.switch_id VALUES (?, ?, ?, ?, ?, ?)
                     """,
                     spec.switch_serial,
                     spec.switch_model,
                     spec.firmware_version,
                     spec.last_reported_scpi_channel_count,
                     spec.notes,
+                    _json(spec.cli_firmware) if spec.cli_firmware is not None else None,
                 ).fetchone()[0]
             else:
                 switch_id = row[0]
@@ -177,12 +179,14 @@ class SqlRepositories(SqlRunSessions):
                     UPDATE dbo.SWITCHES SET
                         switch_model = ?, firmware_version = ?,
                         last_reported_scpi_channel_count = ?,
+                        cli_firmware_json = COALESCE(?, cli_firmware_json),
                         updated_at_utc = SYSUTCDATETIME()
                     WHERE switch_id = ?
                     """,
                     spec.switch_model,
                     spec.firmware_version,
                     spec.last_reported_scpi_channel_count,
+                    _json(spec.cli_firmware) if spec.cli_firmware is not None else None,
                     switch_id,
                 )
             return self._switch_by_id(cursor, switch_id)
@@ -262,24 +266,24 @@ class SqlRepositories(SqlRunSessions):
             row = cursor.execute(
                 """
                 SELECT switch_id, switch_serial, switch_model,
-                    last_reported_scpi_channel_count, firmware_version, notes
+                    last_reported_scpi_channel_count, firmware_version, notes, cli_firmware_json
                 FROM dbo.SWITCHES WHERE switch_id = ?
                 """,
                 int(switch_id),
             ).fetchone()
-            return SwitchRecord(*row) if row is not None else None
+            return self._switch_record(row) if row is not None else None
 
     def get_by_serial(self, switch_serial: str) -> SwitchRecord | None:
         with self._factory.transaction() as cursor:
             row = cursor.execute(
                 """
                 SELECT switch_id, switch_serial, switch_model,
-                    last_reported_scpi_channel_count, firmware_version, notes
+                    last_reported_scpi_channel_count, firmware_version, notes, cli_firmware_json
                 FROM dbo.SWITCHES WHERE switch_serial = ?
                 """,
                 str(switch_serial or "").strip(),
             ).fetchone()
-            return SwitchRecord(*row) if row is not None else None
+            return self._switch_record(row) if row is not None else None
 
     def get_assignment(self, assignment_id: int) -> AssignmentRecord | None:
         with self._factory.transaction() as cursor:
@@ -873,11 +877,11 @@ class SqlRepositories(SqlRunSessions):
             rows = cursor.execute(
                 """
                 SELECT switch_id, switch_serial, switch_model,
-                    last_reported_scpi_channel_count, firmware_version, notes
+                    last_reported_scpi_channel_count, firmware_version, notes, cli_firmware_json
                 FROM dbo.SWITCHES ORDER BY switch_id
                 """
             ).fetchall()
-            return tuple(SwitchRecord(*row) for row in rows)
+            return tuple(self._switch_record(row) for row in rows)
 
     def report_measurements_for_runs(
         self, run_ids: tuple[int, ...]
@@ -1630,6 +1634,10 @@ class SqlRepositories(SqlRunSessions):
             if int(source[1]) != spec.assignment_id:
                 raise ValueError("Source replacement recommendation belongs to another assignment")
             try:
+                if _mapping(source[3]).get("source_snapshot", {}).get(
+                    "analysis_rules_version"
+                ) != REPLACEMENT_ANALYSIS_RULES_VERSION:
+                    raise ValueError("Analysis rules changed; calculate a new analysis")
                 self._validate_analysis_source_snapshot(
                     cursor, context_run_id=int(source[0]), assignment_id=spec.assignment_id,
                     snapshot=_mapping(source[3]).get("source_snapshot", {}),
@@ -1708,6 +1716,10 @@ class SqlRepositories(SqlRunSessions):
                 )
             if spec.source_recommendation_id not in validated_recommendation_ids:
                 try:
+                    if _mapping(recommendation[6]).get("source_snapshot", {}).get(
+                        "analysis_rules_version"
+                    ) != REPLACEMENT_ANALYSIS_RULES_VERSION:
+                        raise ValueError("Analysis rules changed; calculate a new analysis")
                     self._validate_analysis_source_snapshot(
                         cursor,
                         context_run_id=int(recommendation[3]),
@@ -1931,16 +1943,20 @@ class SqlRepositories(SqlRunSessions):
         return UnitRecord(*row)
 
     @staticmethod
+    def _switch_record(row) -> SwitchRecord:
+        return SwitchRecord(*row[:6], cli_firmware=_mapping(row[6]) if row[6] is not None else None)
+
+    @staticmethod
     def _switch_by_id(cursor, switch_id: int) -> SwitchRecord:
         row = cursor.execute(
             """
             SELECT switch_id, switch_serial, switch_model,
-                last_reported_scpi_channel_count, firmware_version, notes
+                last_reported_scpi_channel_count, firmware_version, notes, cli_firmware_json
             FROM dbo.SWITCHES WHERE switch_id = ?
             """,
             switch_id,
         ).fetchone()
-        return SwitchRecord(*row)
+        return SqlRepositories._switch_record(row)
 
     @staticmethod
     def _assignment(row) -> AssignmentRecord:

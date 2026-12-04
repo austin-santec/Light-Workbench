@@ -10,6 +10,7 @@ from typing import Mapping
 from uuid import UUID
 
 from .run_purpose import normalize_run_purpose
+from .switch_firmware import SwitchFirmwareInfo
 
 
 def utc_now() -> datetime:
@@ -87,6 +88,12 @@ class SwitchRecord:
     last_reported_scpi_channel_count: int
     firmware_version: str | None = None
     notes: str | None = None
+    cli_firmware: Mapping | None = None
+
+    def __post_init__(self) -> None:
+        if self.cli_firmware is not None:
+            validated = SwitchFirmwareInfo.from_mapping(self.cli_firmware).as_dict()
+            object.__setattr__(self, "cli_firmware", immutable_mapping(validated))
 
 
 @dataclass(frozen=True)
@@ -282,8 +289,14 @@ class SwitchSpec:
     last_reported_scpi_channel_count: int
     firmware_version: str | None = None
     notes: str | None = None
+    cli_firmware: Mapping | None = None
 
     def __post_init__(self) -> None:
+        if self.cli_firmware is not None:
+            if self.switch_model != "OSX-150":
+                raise ValueError("CLI firmware is supported only for OSX-150 switches.")
+            validated = SwitchFirmwareInfo.from_mapping(self.cli_firmware).as_dict()
+            object.__setattr__(self, "cli_firmware", immutable_mapping(validated))
         object.__setattr__(
             self, "switch_serial", require_text(self.switch_serial, "Switch serial")
         )

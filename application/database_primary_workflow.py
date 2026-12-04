@@ -141,6 +141,18 @@ class DatabasePrimaryRunWorkflow:
         readiness = self.check_ready()
         if not getattr(readiness, "ready", False):
             raise DatabaseRunUnavailableError(readiness)
+        # The same confirmed physical-switch observation owns both the latest
+        # switch value and this new run's snapshot, for every application caller.
+        measurement_hardware = dict(measurement_hardware)
+        switch_hardware = dict(measurement_hardware.get("switch") or {})
+        switch_hardware["cli_firmware"] = (
+            dict(switch_spec.cli_firmware) if switch_spec.cli_firmware is not None else None
+        )
+        switch_hardware["cli_firmware_status"] = (
+            "available" if switch_spec.cli_firmware is not None
+            else "unavailable" if switch_spec.switch_model == "OSX-150" else "not_applicable"
+        )
+        measurement_hardware["switch"] = switch_hardware
         started = started_at_utc or utc_now()
         pairing_conflict = self.assignments.requires_new_pairing(
             unit_spec, switch_spec

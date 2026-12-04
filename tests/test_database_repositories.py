@@ -19,6 +19,7 @@ from domain.database_records import (
     UnitSpec,
 )
 from domain.unit_notes import UnitNotesConflictError
+from domain.switch_firmware import parse_switch_firmware
 from infrastructure.database.connection import DatabaseConnectionFactory
 from infrastructure.database.memory_repositories import InMemoryRepositories
 from infrastructure.database.sql_repositories import SqlRepositories
@@ -66,10 +67,17 @@ class RepositoryContractMixin:
             ).notes,
             "Unit note",
         )
+        firmware = parse_switch_firmware("Version: 00.00.00\nFW type: mems_rsc_base", NOW).as_dict()
+        switch = repository.get_or_create(
+            SwitchSpec(switch.switch_serial, "OSX-150", 51, "03.01.23", cli_firmware=firmware)
+        )
+        self.assertEqual(switch.cli_firmware["version"], "00.00.00")
         switch = repository.get_or_create(
             SwitchSpec(switch.switch_serial, "OSX-150", 51, "03.01.23")
         )
         self.assertEqual(switch.notes, "Switch note")
+        self.assertEqual(dict(switch.cli_firmware), firmware)
+        self.assertEqual(dict(repository.get_switch(switch.switch_id).cli_firmware), firmware)
         with self.assertRaises(UnitNotesConflictError):
             repository.update_unit_notes(unit.unit_id, None, "Lost update")
         assignment = repository.install(
