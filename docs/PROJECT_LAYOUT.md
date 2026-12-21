@@ -22,6 +22,9 @@ collection: `application/switch_firmware.py`; read-only presentation and start
 binding: `ui/switch_firmware.py`. Band and fw clients share the bounded text/status
 transport in `hardware/santec_cli_transport.py`; `hardware/santec_firmware.py`
 exposes the fixed fw query. Migration 0008 adds nullable switch-level JSON.
+Multi-board setup rules (roles, ranges, local ports, validation): `domain/switch_setup.py`;
+per-switch assignment, run-switch and attestation records: `domain/database_records.py`;
+schema: migration 0009.
 `domain/switch_metadata.py` models independent band/fw outcomes from a single
 operation. The optical-switch adapter shares one fresh IP within that operation;
 the manager and existing band/firmware controllers coordinate its request IDs.

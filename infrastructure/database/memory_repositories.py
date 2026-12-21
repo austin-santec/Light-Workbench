@@ -11,6 +11,16 @@ from threading import RLock
 from uuid import UUID
 
 from domain.database_records import (
+    PRIMARY_SWITCH_ROLES,
+    SWITCH_ROLE_CHANNEL_SERVING,
+    AttestationRecord,
+    RunSwitchRecord,
+    SwitchSetupChangeRecord,
+    SwitchSetupChangeSpec,
+    corrected_assignment,
+    correction_history_entry,
+    validate_active_switch_set,
+    validate_measurement_run_switch,
     AssignmentRecord,
     AssignmentSpec,
     ChannelMapRecord,
@@ -64,6 +74,8 @@ class InMemoryRepositories(MemoryRunSessions):
         self.replacements: dict[int, ReplacementRecord] = {}
         self.spare_events: dict[int, SpareEventRecord] = {}
         self.replacement_analyses: dict[int, ReplacementAnalysisRecord] = {}
+        self.run_switches: dict[int, RunSwitchRecord] = {}
+        self.attestations: dict[int, AttestationRecord] = {}
         self.replacement_analysis_recommendations: dict[
             int, ReplacementAnalysisRecommendationRecord
         ] = {}
@@ -147,11 +159,8 @@ class InMemoryRepositories(MemoryRunSessions):
 
     def _get_or_create_switch(self, spec: SwitchSpec) -> SwitchRecord:
         serial = require_text(spec.switch_serial, "Switch serial")
-        model = require_text(spec.switch_model, "Switch model")
-        count = require_positive(
-            spec.last_reported_scpi_channel_count,
-            "Last reported SCPI channel count",
-        )
+        model = spec.switch_model
+        count = spec.last_reported_scpi_channel_count
         existing = next(
             (item for item in self.switches.values() if item.switch_serial == serial),
             None,
@@ -159,9 +168,15 @@ class InMemoryRepositories(MemoryRunSessions):
         if existing is not None:
             updated = replace(
                 existing,
-                switch_model=model,
-                last_reported_scpi_channel_count=count,
-                firmware_version=spec.firmware_version,
+                switch_model=model if model is not None else existing.switch_model,
+                last_reported_scpi_channel_count=(
+                    count if count is not None else existing.last_reported_scpi_channel_count
+                ),
+                firmware_version=(
+                    spec.firmware_version
+                    if spec.firmware_version is not None
+                    else existing.firmware_version
+                ),
                 cli_firmware=(spec.cli_firmware if spec.cli_firmware is not None else existing.cli_firmware),
             )
             self.switches[existing.switch_id] = updated
@@ -211,10 +226,75 @@ class InMemoryRepositories(MemoryRunSessions):
             (
                 item
                 for item in self.assignments.values()
-                if item.unit_id == int(unit_id) and item.removed_at_utc is None
+                if item.unit_id == int(unit_id)
+                and item.removed_at_utc is None
+                and item.switch_role in PRIMARY_SWITCH_ROLES
             ),
             None,
         )
+
+    def active_for_unit(self, unit_id: int) -> tuple[AssignmentRecord, ...]:
+        return tuple(
+            sorted(
+                (
+                    item
+                    for item in self.assignments.values()
+                    if item.unit_id == int(unit_id) and item.removed_at_utc is None
+                ),
+                key=lambda item: (
+                    item.switch_role == SWITCH_ROLE_CHANNEL_SERVING,
+                    item.cli_board_number if item.cli_board_number is not None else -1,
+                    item.assignment_id,
+                ),
+            )
+        )
+
+    def _assignment_from_spec(self, spec: AssignmentSpec) -> AssignmentRecord:
+        channel_map = {
+            require_positive(logical, "Logical channel"): require_positive(
+                physical, "Physical port"
+            )
+            for logical, physical in spec.initial_channel_map.items()
+        }
+        return AssignmentRecord(
+            self._next("assignment"),
+            spec.unit_id,
+            spec.switch_id,
+            require_utc(spec.installed_at_utc, "Installation time"),
+            require_text(spec.installed_by, "Installer"),
+            channel_map,
+            notes=spec.notes,
+            switch_role=spec.switch_role,
+            channel_start=spec.channel_start,
+            channel_end=spec.channel_end,
+            selector_output=spec.selector_output,
+            extra_port_count=spec.extra_port_count,
+            cli_board_number=spec.cli_board_number,
+            board_serial=spec.board_serial,
+            board_type=spec.board_type,
+            board_firmware=spec.board_firmware,
+        )
+
+    def _check_active_indexes(self, candidate: AssignmentRecord) -> None:
+        """Mirror the SQL filtered unique indexes for one new active row."""
+        for item in self.active_for_unit(candidate.unit_id):
+            if item.assignment_id == candidate.assignment_id:
+                continue
+            if (
+                item.switch_role in PRIMARY_SWITCH_ROLES
+                and candidate.switch_role in PRIMARY_SWITCH_ROLES
+            ):
+                raise ValueError("The unit already has an active switch assignment")
+            if (
+                candidate.cli_board_number is not None
+                and item.cli_board_number == candidate.cli_board_number
+            ):
+                raise ValueError("The board already has an active assignment")
+            if (
+                candidate.selector_output is not None
+                and item.selector_output == candidate.selector_output
+            ):
+                raise ValueError("The selector output already has an active assignment")
 
     def get_active_for_switch(self, switch_id: int) -> AssignmentRecord | None:
         return next(
@@ -241,28 +321,18 @@ class InMemoryRepositories(MemoryRunSessions):
     def install(self, spec: AssignmentSpec) -> AssignmentRecord:
         if spec.unit_id not in self.units or spec.switch_id not in self.switches:
             raise ValueError("Assignment unit and switch must already exist")
-        if self.get_active(spec.unit_id) is not None:
-            raise ValueError("The unit already has an active switch assignment")
         if any(
             item.switch_id == spec.switch_id and item.removed_at_utc is None
             for item in self.assignments.values()
         ):
             raise ValueError("The switch already has an active unit assignment")
-        channel_map = {
-            require_positive(logical, "Logical channel"): require_positive(
-                physical, "Physical port"
-            )
-            for logical, physical in spec.initial_channel_map.items()
-        }
-        record = AssignmentRecord(
-            self._next("assignment"),
-            spec.unit_id,
-            spec.switch_id,
-            require_utc(spec.installed_at_utc, "Installation time"),
-            require_text(spec.installed_by, "Installer"),
-            channel_map,
-            notes=spec.notes,
-        )
+        before_next_ids = dict(self._next_ids)
+        record = self._assignment_from_spec(spec)
+        try:
+            self._check_active_indexes(record)
+        except ValueError:
+            self._next_ids = before_next_ids
+            raise
         self.assignments[record.assignment_id] = record
         return record
 
@@ -316,15 +386,7 @@ class InMemoryRepositories(MemoryRunSessions):
             removed_by=require_text(removed_by, "Removal operator"),
             removal_reason=require_text(removal_reason, "Removal reason"),
         )
-        installed = AssignmentRecord(
-            self._next("assignment"),
-            replacement.unit_id,
-            replacement.switch_id,
-            replacement.installed_at_utc,
-            replacement.installed_by,
-            replacement.initial_channel_map,
-            notes=replacement.notes,
-        )
+        installed = self._assignment_from_spec(replacement)
         self.assignments[closed.assignment_id] = closed
         self.assignments[installed.assignment_id] = installed
         return installed
@@ -341,10 +403,9 @@ class InMemoryRepositories(MemoryRunSessions):
             operator = require_text(removed_by, "Pairing-change operator")
             if spec.unit_id not in self.units or spec.switch_id not in self.switches:
                 raise ValueError("Assignment unit and switch must already exist")
-            active_for_unit = self.get_active(spec.unit_id)
             active_for_switch = self.get_active_for_switch(spec.switch_id)
             conflicts = []
-            for item in (active_for_unit, active_for_switch):
+            for item in (*self.active_for_unit(spec.unit_id), active_for_switch):
                 if item is not None and item.assignment_id not in {
                     value.assignment_id for value in conflicts
                 }:
@@ -392,15 +453,7 @@ class InMemoryRepositories(MemoryRunSessions):
                                 analysis_status="pending",
                             )
                             stopped_ids.append(run.run_id)
-                installed = AssignmentRecord(
-                    self._next("assignment"),
-                    spec.unit_id,
-                    spec.switch_id,
-                    require_utc(spec.installed_at_utc, "Installation time"),
-                    require_text(spec.installed_by, "Installer"),
-                    spec.initial_channel_map,
-                    notes=spec.notes,
-                )
+                installed = self._assignment_from_spec(spec)
                 self.assignments[installed.assignment_id] = installed
                 closed_records = tuple(
                     self.assignments[item.assignment_id] for item in conflicts
@@ -496,7 +549,23 @@ class InMemoryRepositories(MemoryRunSessions):
             ),
             default=0,
         )
-        return self.create(spec.with_run_number(run_number))
+        with self._lock:
+            active = {item.assignment_id: item for item in self.active_for_unit(assignment.unit_id)}
+            for item in spec.run_switches:
+                current = active.get(int(item.assignment_id))
+                if current is None:
+                    raise ValueError("Run switches must be active assignments of the run's unit")
+                if current.switch_role != item.switch_role:
+                    raise ValueError("A run switch must keep its assignment's role")
+            record = self.create(spec.with_run_number(run_number))
+            for item in spec.run_switches:
+                snapshot = RunSwitchRecord(
+                    **{name: getattr(item, name) for name in item.__dataclass_fields__},
+                    run_switch_id=self._next("run_switch"),
+                    run_id=record.run_id,
+                )
+                self.run_switches[snapshot.run_switch_id] = snapshot
+            return record
 
     def get(self, run_id: int) -> RunRecord | None:
         return self.runs.get(int(run_id))
@@ -730,11 +799,7 @@ class InMemoryRepositories(MemoryRunSessions):
             if any(
                 item.run_id == spec.run_id
                 and item.measurement_role == spec.measurement_role
-                and (
-                    item.logical_channel == spec.logical_channel
-                    if spec.measurement_role == MEASUREMENT_ROLE_LOGICAL_CHANNEL
-                    else item.physical_port == spec.physical_port
-                )
+                and self._attempt_identity(item) == self._attempt_identity(spec)
                 and item.attempt_number == spec.attempt_number
                 for item in self.measurements.values()
             ):
@@ -758,6 +823,8 @@ class InMemoryRepositories(MemoryRunSessions):
                     else None
                 ),
                 measurement_role=spec.measurement_role,
+                run_switch_id=spec.run_switch_id,
+                local_port=spec.local_port,
             )
             self.measurements[record.measurement_id] = record
             return record
@@ -774,15 +841,19 @@ class InMemoryRepositories(MemoryRunSessions):
                     for item in self.measurements.values()
                     if item.run_id == spec.run_id
                     and item.measurement_role == spec.measurement_role
-                    and (
-                        item.logical_channel == spec.logical_channel
-                        if spec.measurement_role == MEASUREMENT_ROLE_LOGICAL_CHANNEL
-                        else item.physical_port == spec.physical_port
-                    )
+                    and self._attempt_identity(item) == self._attempt_identity(spec)
                 ),
                 default=0,
             )
             return self.append_attempt(spec.with_attempt_number(attempt_number))
+
+    @staticmethod
+    def _attempt_identity(item) -> tuple:
+        if item.measurement_role == MEASUREMENT_ROLE_LOGICAL_CHANNEL:
+            return (0, int(item.logical_channel))
+        if item.run_switch_id is not None:
+            return (int(item.run_switch_id), int(item.local_port))
+        return (0, int(item.physical_port))
 
     def get_measurement_by_uuid(self, measurement_uuid) -> MeasurementRecord | None:
         return next(
@@ -814,15 +885,13 @@ class InMemoryRepositories(MemoryRunSessions):
                     raise ValueError("Logical channel exceeds the front-panel channel count")
             elif int(spec.physical_port) <= boundary:
                 raise ValueError("Extra-candidate physical port must exceed the front-panel channel count")
+        validate_measurement_run_switch(spec, self.run_switches_for_run(run.run_id))
         return run
 
     def current_for_run(self, run_id: int) -> tuple[MeasurementRecord, ...]:
-        current: dict[tuple[str, int], MeasurementRecord] = {}
+        current: dict[tuple, MeasurementRecord] = {}
         for item in self.history_for_run(run_id):
-            identity = (
-                item.measurement_role,
-                int(item.logical_channel if item.logical_channel is not None else item.physical_port),
-            )
+            identity = (item.measurement_role, *self._attempt_identity(item))
             prior = current.get(identity)
             if prior is None or item.attempt_number > prior.attempt_number:
                 current[identity] = item
@@ -835,6 +904,157 @@ class InMemoryRepositories(MemoryRunSessions):
                 key=lambda item: item.measurement_id,
             )
         )
+
+    def run_switches_for_run(self, run_id: int) -> tuple[RunSwitchRecord, ...]:
+        return self.run_switches_for_runs((run_id,))
+
+    def run_switches_for_runs(self, run_ids) -> tuple[RunSwitchRecord, ...]:
+        wanted = {int(value) for value in run_ids}
+        return tuple(
+            sorted(
+                (item for item in self.run_switches.values() if item.run_id in wanted),
+                key=lambda item: (item.run_id, item.cli_board_number),
+            )
+        )
+
+    def attestations_for_unit(self, unit_id: int) -> tuple[AttestationRecord, ...]:
+        return tuple(
+            sorted(
+                (
+                    item
+                    for item in self.attestations.values()
+                    if self.assignments[item.placeholder_assignment_id].unit_id == int(unit_id)
+                ),
+                key=lambda item: item.attestation_id,
+            )
+        )
+
+    def apply_switch_setup(self, change: SwitchSetupChangeSpec) -> SwitchSetupChangeRecord:
+        """Atomically remove, correct and install a unit's switch assignments."""
+        with self._lock:
+            if change.unit_id not in self.units:
+                raise ValueError("The unit does not exist")
+            unit_assignment_ids = {
+                item.assignment_id
+                for item in self.assignments.values()
+                if item.unit_id == change.unit_id
+            }
+            if any(
+                run.assignment_id in unit_assignment_ids
+                and run.completion_status == "in_progress"
+                for run in self.runs.values()
+            ):
+                raise ValueError(
+                    "Finish or stop the unit's in-progress run before changing its switch setup"
+                )
+            before_assignments = dict(self.assignments)
+            before_attestations = dict(self.attestations)
+            before_next_ids = dict(self._next_ids)
+            try:
+                active = {item.assignment_id: item for item in self.active_for_unit(change.unit_id)}
+                removed, corrected, installed, attestations = [], [], [], []
+                for removal in change.removals:
+                    current = active.pop(int(removal.assignment_id), None)
+                    if current is None:
+                        raise ValueError("Only active assignments of this unit can be removed")
+                    if change.changed_at_utc < current.installed_at_utc:
+                        raise ValueError("Removal time cannot precede installation")
+                    closed = replace(
+                        current,
+                        removed_at_utc=change.changed_at_utc,
+                        removed_by=change.changed_by,
+                        removal_reason=removal.reason,
+                    )
+                    self.assignments[closed.assignment_id] = closed
+                    removed.append(closed)
+                for correction in change.corrections:
+                    current = active.get(int(correction.assignment_id))
+                    if current is None:
+                        raise ValueError("Only active assignments of this unit can be corrected")
+                    entry = correction_history_entry(
+                        current, correction, change.changed_at_utc, change.changed_by
+                    )
+                    if entry is None:
+                        continue
+                    referenced = any(
+                        item.assignment_id == current.assignment_id
+                        for item in self.run_switches.values()
+                    )
+                    if referenced and not correction.reason:
+                        raise ValueError(
+                            "A reason is required to correct a switch used by earlier runs"
+                        )
+                    updated = corrected_assignment(current, correction, entry)
+                    self.assignments[updated.assignment_id] = updated
+                    active[updated.assignment_id] = updated
+                    corrected.append(updated)
+                for spec in change.installs:
+                    if spec.switch_id not in self.switches:
+                        raise ValueError("Assignment unit and switch must already exist")
+                    if self.get_active_for_switch(spec.switch_id) is not None:
+                        raise ValueError(
+                            "A switch in the new setup is active in another assignment"
+                        )
+                    record = self._assignment_from_spec(spec)
+                    self._check_active_indexes(record)
+                    self.assignments[record.assignment_id] = record
+                    installed.append(record)
+                final = self.active_for_unit(change.unit_id)
+                validate_active_switch_set(final)
+                by_board = {
+                    item.cli_board_number: item
+                    for item in final
+                    if item.cli_board_number is not None
+                }
+                for pending in change.attestations:
+                    attested = by_board.get(int(pending.attested_cli_board_number))
+                    if attested is None or not (
+                        attested.serves(pending.channel_start)
+                        and attested.serves(pending.channel_end)
+                    ):
+                        raise ValueError(
+                            "An attestation must cover channels served by its switch"
+                        )
+                    placeholder = self.assignments.get(int(pending.placeholder_assignment_id))
+                    if (
+                        placeholder is None
+                        or placeholder.unit_id != change.unit_id
+                        or placeholder.switch_role != "single"
+                        or placeholder.removed_at_utc is None
+                    ):
+                        raise ValueError(
+                            "Attestations must name an ended single-switch record of this unit"
+                        )
+                    if any(
+                        item.placeholder_assignment_id == placeholder.assignment_id
+                        and item.attested_assignment_id == attested.assignment_id
+                        for item in self.attestations.values()
+                    ):
+                        raise ValueError("This switch is already attested for that record")
+                    record = AttestationRecord(
+                        attestation_id=self._next("attestation"),
+                        placeholder_assignment_id=placeholder.assignment_id,
+                        attested_assignment_id=attested.assignment_id,
+                        channel_start=pending.channel_start,
+                        channel_end=pending.channel_end,
+                        attested_by=change.changed_by,
+                        attested_at_utc=change.changed_at_utc,
+                        reason=pending.reason,
+                    )
+                    self.attestations[record.attestation_id] = record
+                    attestations.append(record)
+                return SwitchSetupChangeRecord(
+                    active=final,
+                    removed=tuple(removed),
+                    corrected=tuple(corrected),
+                    installed=tuple(installed),
+                    attestations=tuple(attestations),
+                )
+            except Exception:
+                self.assignments = before_assignments
+                self.attestations = before_attestations
+                self._next_ids = before_next_ids
+                raise
 
     def history_for_runs(
         self, run_ids: tuple[int, ...]

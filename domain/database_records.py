@@ -41,6 +41,62 @@ def immutable_mapping(value: Mapping | None) -> Mapping:
     return MappingProxyType(dict(value or {}))
 
 
+SWITCH_ROLE_SINGLE = "single"
+SWITCH_ROLE_MAIN_SELECTOR = "main_selector"
+SWITCH_ROLE_CHANNEL_SERVING = "channel_serving"
+SWITCH_ROLES = frozenset(
+    {SWITCH_ROLE_SINGLE, SWITCH_ROLE_MAIN_SELECTOR, SWITCH_ROLE_CHANNEL_SERVING}
+)
+PRIMARY_SWITCH_ROLES = frozenset({SWITCH_ROLE_SINGLE, SWITCH_ROLE_MAIN_SELECTOR})
+RUN_SWITCH_ROLES = frozenset({SWITCH_ROLE_MAIN_SELECTOR, SWITCH_ROLE_CHANNEL_SERVING})
+RUN_SWITCH_BANDS = frozenset({"O band", "C band"})
+MIXED_OPERATING_BAND = "Mixed"
+
+
+def _optional_int(value) -> int | None:
+    return None if value is None else int(value)
+
+
+def validate_switch_role_fields(item, allowed_roles=SWITCH_ROLES) -> str:
+    """Mirror the SQL role/field CHECK constraints for assignments and run switches."""
+
+    role = str(getattr(item, "switch_role", "") or "").strip().lower()
+    if role not in allowed_roles:
+        raise ValueError("Invalid switch role")
+    start = _optional_int(item.channel_start)
+    end = _optional_int(item.channel_end)
+    output = _optional_int(item.selector_output)
+    extra = _optional_int(item.extra_port_count)
+    board = _optional_int(item.cli_board_number)
+    if role == SWITCH_ROLE_SINGLE:
+        if any(value is not None for value in (start, end, output, extra, board)):
+            raise ValueError("A single-switch assignment has no board, range or output")
+    elif role == SWITCH_ROLE_MAIN_SELECTOR:
+        if board != 0:
+            raise ValueError("The main selector must be board b0")
+        if any(value is not None for value in (start, end, output, extra)):
+            raise ValueError("The main selector serves no customer channels")
+    else:
+        if board is None or board <= 0:
+            raise ValueError("A channel-serving switch needs a board above b0")
+        if start is None or end is None or start <= 0 or end < start:
+            raise ValueError("A channel-serving switch needs a valid channel range")
+        if output is None or output <= 0:
+            raise ValueError("A channel-serving switch needs a main-selector output")
+        if extra is not None and extra < 0:
+            raise ValueError("Extra channels cannot be negative")
+    return role
+
+
+def validate_run_switch_fields(run_switch_id, local_port) -> None:
+    if run_switch_id is None and local_port is None:
+        return
+    if run_switch_id is None or local_port is None:
+        raise ValueError("Run switch and local port must be recorded together")
+    require_positive(run_switch_id, "Run switch ID")
+    require_positive(local_port, "Local port")
+
+
 LOSS_QUANTUM = Decimal("0.0001")
 MEASUREMENT_ROLE_LOGICAL_CHANNEL = "logical_channel"
 MEASUREMENT_ROLE_EXTRA_CANDIDATE = "extra_candidate"
@@ -84,8 +140,8 @@ class UnitRecord:
 class SwitchRecord:
     switch_id: int
     switch_serial: str
-    switch_model: str
-    last_reported_scpi_channel_count: int
+    switch_model: str | None
+    last_reported_scpi_channel_count: int | None
     firmware_version: str | None = None
     notes: str | None = None
     cli_firmware: Mapping | None = None
@@ -108,9 +164,38 @@ class AssignmentRecord:
     removed_by: str | None = None
     removal_reason: str | None = None
     notes: str | None = None
+    switch_role: str = "single"
+    channel_start: int | None = None
+    channel_end: int | None = None
+    selector_output: int | None = None
+    extra_port_count: int | None = None
+    cli_board_number: int | None = None
+    board_serial: str | None = None
+    board_type: str | None = None
+    board_firmware: Mapping | None = None
+    correction_history: tuple = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "initial_channel_map", immutable_mapping(self.initial_channel_map))
+        object.__setattr__(self, "switch_role", validate_switch_role_fields(self))
+        if self.board_firmware is not None:
+            object.__setattr__(self, "board_firmware", immutable_mapping(self.board_firmware))
+        object.__setattr__(
+            self,
+            "correction_history",
+            tuple(immutable_mapping(item) for item in self.correction_history or ()),
+        )
+
+    @property
+    def is_primary(self) -> bool:
+        """Whether this assignment anchors the unit's runs."""
+        return self.switch_role in PRIMARY_SWITCH_ROLES
+
+    def serves(self, customer_channel: int) -> bool:
+        return (
+            self.switch_role == SWITCH_ROLE_CHANNEL_SERVING
+            and int(self.channel_start) <= int(customer_channel) <= int(self.channel_end)
+        )
 
 
 @dataclass(frozen=True)
@@ -193,8 +278,11 @@ class MeasurementRecord:
     written_by: str
     physical_port: int | None = None
     measurement_role: str = MEASUREMENT_ROLE_LOGICAL_CHANNEL
+    run_switch_id: int | None = None
+    local_port: int | None = None
 
     def __post_init__(self) -> None:
+        validate_run_switch_fields(self.run_switch_id, self.local_port)
         role = str(self.measurement_role or "").strip().lower()
         if role not in MEASUREMENT_ROLES:
             raise ValueError("Invalid measurement role")
@@ -284,9 +372,16 @@ class UnitSpec:
 
 @dataclass(frozen=True)
 class SwitchSpec:
+    """Physical switch identity.
+
+    Model and SCPI channel count are required for a switch that reports its
+    own SCPI identity. Internal switches of a multi-board unit pass None for
+    both; an upsert never erases values already recorded.
+    """
+
     switch_serial: str
-    switch_model: str
-    last_reported_scpi_channel_count: int
+    switch_model: str | None
+    last_reported_scpi_channel_count: int | None
     firmware_version: str | None = None
     notes: str | None = None
     cli_firmware: Mapping | None = None
@@ -300,13 +395,15 @@ class SwitchSpec:
         object.__setattr__(
             self, "switch_serial", require_text(self.switch_serial, "Switch serial")
         )
-        object.__setattr__(
-            self, "switch_model", require_text(self.switch_model, "Switch model")
-        )
-        require_positive(
-            self.last_reported_scpi_channel_count,
-            "Last reported SCPI channel count",
-        )
+        if self.switch_model is not None:
+            object.__setattr__(
+                self, "switch_model", require_text(self.switch_model, "Switch model")
+            )
+        if self.last_reported_scpi_channel_count is not None:
+            require_positive(
+                self.last_reported_scpi_channel_count,
+                "Last reported SCPI channel count",
+            )
 
 
 @dataclass(frozen=True)
@@ -317,8 +414,23 @@ class AssignmentSpec:
     installed_by: str
     initial_channel_map: Mapping[int, int]
     notes: str | None = None
+    switch_role: str = "single"
+    channel_start: int | None = None
+    channel_end: int | None = None
+    selector_output: int | None = None
+    extra_port_count: int | None = None
+    cli_board_number: int | None = None
+    board_serial: str | None = None
+    board_type: str | None = None
+    board_firmware: Mapping | None = None
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "switch_role", validate_switch_role_fields(self))
+        for name in ("board_serial", "board_type"):
+            value = getattr(self, name)
+            object.__setattr__(self, name, str(value).strip() or None if value is not None else None)
+        if self.board_firmware is not None:
+            object.__setattr__(self, "board_firmware", immutable_mapping(self.board_firmware))
         require_positive(self.unit_id, "Unit ID")
         require_positive(self.switch_id, "Switch ID")
         object.__setattr__(
@@ -388,6 +500,41 @@ class RunSpec:
         object.__setattr__(self, "limit_snapshot", immutable_mapping(self.limit_snapshot))
 
 
+def validate_run_switch_set(primary_assignment_id: int, run_switches) -> tuple:
+    """Validate the switch snapshots of one multi-switch run.
+
+    The run's own assignment must be the main selector snapshot, and
+    channel-serving ranges, boards and selector outputs must not collide.
+    An empty tuple means a single-switch run.
+    """
+
+    items = tuple(run_switches or ())
+    if not items:
+        return ()
+    for item in items:
+        if not isinstance(item, RunSwitchSpec):
+            raise TypeError("Run switches must be RunSwitchSpec values")
+    mains = [item for item in items if item.switch_role == SWITCH_ROLE_MAIN_SELECTOR]
+    serving = [item for item in items if item.switch_role == SWITCH_ROLE_CHANNEL_SERVING]
+    if len(mains) != 1 or int(mains[0].assignment_id) != int(primary_assignment_id):
+        raise ValueError("A multi-switch run must be anchored on its main selector")
+    if not serving:
+        raise ValueError("A multi-switch run needs at least one channel-serving switch")
+    for label, values in (
+        ("assignment", [item.assignment_id for item in items]),
+        ("board", [item.cli_board_number for item in items]),
+        ("switch serial", [item.switch_serial.upper() for item in items]),
+        ("selector output", [item.selector_output for item in serving]),
+    ):
+        if len(values) != len(set(values)):
+            raise ValueError("Each run switch needs a unique %s" % label)
+    ordered = sorted(serving, key=lambda item: int(item.channel_start))
+    for previous, current in zip(ordered, ordered[1:]):
+        if int(current.channel_start) <= int(previous.channel_end):
+            raise ValueError("Run switch channel ranges overlap")
+    return tuple(sorted(items, key=lambda item: int(item.cli_board_number)))
+
+
 @dataclass(frozen=True)
 class RunStartSpec:
     """Run context before the repository allocates its per-unit run number."""
@@ -408,9 +555,15 @@ class RunStartSpec:
     part_number_snapshot: str | None = None
     front_panel_channel_count: int | None = None
     notes: str | None = None
+    run_switches: tuple = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "run_purpose", normalize_run_purpose(self.run_purpose))
+        object.__setattr__(
+            self,
+            "run_switches",
+            validate_run_switch_set(self.assignment_id, self.run_switches),
+        )
         validated = self.with_run_number(1)
         if validated.analysis_status == "superseded":
             raise ValueError("A new run cannot begin in superseded analysis state")
@@ -532,9 +685,12 @@ class MeasurementSpec:
     written_by: str
     physical_port: int | None = None
     measurement_role: str = MEASUREMENT_ROLE_LOGICAL_CHANNEL
+    run_switch_id: int | None = None
+    local_port: int | None = None
 
     def __post_init__(self) -> None:
         require_positive(self.run_id, "Run ID")
+        validate_run_switch_fields(self.run_switch_id, self.local_port)
         role = str(self.measurement_role or "").strip().lower()
         if role not in MEASUREMENT_ROLES:
             raise ValueError("Invalid measurement role")
@@ -590,6 +746,8 @@ class MeasurementWriteSpec:
     written_by: str
     physical_port: int | None = None
     measurement_role: str = MEASUREMENT_ROLE_LOGICAL_CHANNEL
+    run_switch_id: int | None = None
+    local_port: int | None = None
 
     def __post_init__(self) -> None:
         validated = self.with_attempt_number(1)
@@ -617,6 +775,8 @@ class MeasurementWriteSpec:
             written_by=self.written_by,
             physical_port=self.physical_port,
             measurement_role=self.measurement_role,
+            run_switch_id=self.run_switch_id,
+            local_port=self.local_port,
         )
 
 
@@ -800,6 +960,365 @@ class SpareEventSpec:
         object.__setattr__(
             self, "recorded_at_utc", require_utc(self.recorded_at_utc, "Spare event time")
         )
+
+
+@dataclass(frozen=True)
+class RunSwitchSpec:
+    """Immutable snapshot of one installed switch used by a multi-switch run."""
+
+    assignment_id: int
+    switch_role: str
+    switch_serial: str
+    cli_board_number: int
+    board_serial: str | None = None
+    board_type: str | None = None
+    selector_output: int | None = None
+    channel_start: int | None = None
+    channel_end: int | None = None
+    extra_port_count: int | None = None
+    run_band: str | None = None
+    band_evidence: Mapping | None = None
+    firmware: Mapping | None = None
+
+    def __post_init__(self) -> None:
+        require_positive(self.assignment_id, "Assignment ID")
+        object.__setattr__(
+            self,
+            "switch_role",
+            validate_switch_role_fields(self, RUN_SWITCH_ROLES),
+        )
+        object.__setattr__(
+            self, "switch_serial", require_text(self.switch_serial, "Switch serial")
+        )
+        if self.switch_role == SWITCH_ROLE_MAIN_SELECTOR and self.run_band is not None:
+            raise ValueError("The main selector has no operating band")
+        if self.run_band is not None and self.run_band not in RUN_SWITCH_BANDS:
+            raise ValueError("Invalid switch operating band")
+        for name in ("band_evidence", "firmware"):
+            value = getattr(self, name)
+            if value is not None:
+                object.__setattr__(self, name, immutable_mapping(value))
+
+    def serves(self, customer_channel: int) -> bool:
+        return (
+            self.switch_role == SWITCH_ROLE_CHANNEL_SERVING
+            and int(self.channel_start) <= int(customer_channel) <= int(self.channel_end)
+        )
+
+    def local_port_for(self, customer_channel: int) -> int:
+        if not self.serves(customer_channel):
+            raise ValueError("This switch does not serve the customer channel")
+        return int(customer_channel) - int(self.channel_start) + 1
+
+
+@dataclass(frozen=True)
+class RunSwitchRecord(RunSwitchSpec):
+    run_switch_id: int = 0
+    run_id: int = 0
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        require_positive(self.run_switch_id, "Run switch ID")
+        require_positive(self.run_id, "Run ID")
+
+
+@dataclass(frozen=True)
+class AttestationSpec:
+    """Operator attestation that placeholder-era hardware matches one switch."""
+
+    placeholder_assignment_id: int
+    attested_assignment_id: int
+    channel_start: int
+    channel_end: int
+    attested_by: str
+    attested_at_utc: datetime
+    reason: str
+
+    def __post_init__(self) -> None:
+        require_positive(self.placeholder_assignment_id, "Placeholder assignment ID")
+        require_positive(self.attested_assignment_id, "Attested assignment ID")
+        if self.placeholder_assignment_id == self.attested_assignment_id:
+            raise ValueError("An attestation must name two different assignments")
+        start = require_positive(self.channel_start, "First attested channel")
+        end = require_positive(self.channel_end, "Last attested channel")
+        if end < start:
+            raise ValueError("The attested channel range is invalid")
+        object.__setattr__(self, "attested_by", require_text(self.attested_by, "Attested by"))
+        object.__setattr__(self, "reason", require_text(self.reason, "Attestation reason"))
+        object.__setattr__(
+            self,
+            "attested_at_utc",
+            require_utc(self.attested_at_utc, "Attestation time"),
+        )
+
+    def covers(self, customer_channel: int) -> bool:
+        return int(self.channel_start) <= int(customer_channel) <= int(self.channel_end)
+
+
+@dataclass(frozen=True)
+class AttestationRecord(AttestationSpec):
+    attestation_id: int = 0
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        require_positive(self.attestation_id, "Attestation ID")
+
+
+CORRECTION_KIND_CORRECTION = "correction"
+CORRECTION_KIND_BOARD_REPLACED = "board_replaced"
+CORRECTION_KINDS = frozenset({CORRECTION_KIND_CORRECTION, CORRECTION_KIND_BOARD_REPLACED})
+CORRECTABLE_ASSIGNMENT_FIELDS = (
+    "cli_board_number",
+    "board_serial",
+    "board_type",
+    "selector_output",
+    "channel_start",
+    "channel_end",
+    "extra_port_count",
+)
+
+
+@dataclass(frozen=True)
+class AssignmentCorrectionSpec:
+    """New values for the correctable fields of one active assignment (D7/D12).
+
+    The switch, unit and role never change in place: a physical change ends
+    the assignment and installs a new one.
+    """
+
+    assignment_id: int
+    kind: str
+    cli_board_number: int | None
+    board_serial: str | None
+    board_type: str | None
+    selector_output: int | None
+    channel_start: int | None
+    channel_end: int | None
+    extra_port_count: int | None
+    board_firmware: Mapping | None = None
+    reason: str | None = None
+
+    def __post_init__(self) -> None:
+        require_positive(self.assignment_id, "Assignment ID")
+        kind = str(self.kind or "").strip().lower()
+        if kind not in CORRECTION_KINDS:
+            raise ValueError("Invalid assignment correction kind")
+        object.__setattr__(self, "kind", kind)
+        for name in ("board_serial", "board_type", "reason"):
+            value = getattr(self, name)
+            object.__setattr__(self, name, (str(value).strip() or None) if value is not None else None)
+        if kind == CORRECTION_KIND_BOARD_REPLACED and not self.board_serial:
+            raise ValueError("A board replacement needs the new board serial")
+        if self.board_firmware is not None:
+            object.__setattr__(self, "board_firmware", immutable_mapping(self.board_firmware))
+
+    def values(self) -> dict:
+        return {name: getattr(self, name) for name in CORRECTABLE_ASSIGNMENT_FIELDS}
+
+
+@dataclass(frozen=True)
+class AssignmentRemovalSpec:
+    assignment_id: int
+    reason: str
+
+    def __post_init__(self) -> None:
+        require_positive(self.assignment_id, "Assignment ID")
+        object.__setattr__(self, "reason", require_text(self.reason, "Removal reason"))
+
+
+@dataclass(frozen=True)
+class PendingAttestationSpec:
+    """An attestation whose attested switch is identified by its board in the new setup."""
+
+    placeholder_assignment_id: int
+    attested_cli_board_number: int
+    channel_start: int
+    channel_end: int
+    reason: str
+
+    def __post_init__(self) -> None:
+        require_positive(self.placeholder_assignment_id, "Placeholder assignment ID")
+        require_positive(self.attested_cli_board_number, "Attested board")
+        start = require_positive(self.channel_start, "First attested channel")
+        end = require_positive(self.channel_end, "Last attested channel")
+        if end < start:
+            raise ValueError("The attested channel range is invalid")
+        object.__setattr__(self, "reason", require_text(self.reason, "Attestation reason"))
+
+
+@dataclass(frozen=True)
+class SwitchSetupChangeSpec:
+    """One atomic change to the active switch setup of a unit.
+
+    Applied in order: removals, corrections, installs, attestations. The
+    resulting active set must be empty, one ``single`` assignment alone, or one
+    ``main_selector`` with channel-serving assignments.
+    """
+
+    unit_id: int
+    changed_at_utc: datetime
+    changed_by: str
+    removals: tuple = ()
+    corrections: tuple = ()
+    installs: tuple = ()
+    attestations: tuple = ()
+
+    def __post_init__(self) -> None:
+        require_positive(self.unit_id, "Unit ID")
+        object.__setattr__(
+            self, "changed_at_utc", require_utc(self.changed_at_utc, "Setup change time")
+        )
+        object.__setattr__(self, "changed_by", require_text(self.changed_by, "Changed by"))
+        for name, kind in (
+            ("removals", AssignmentRemovalSpec),
+            ("corrections", AssignmentCorrectionSpec),
+            ("installs", AssignmentSpec),
+            ("attestations", PendingAttestationSpec),
+        ):
+            items = tuple(getattr(self, name) or ())
+            if any(not isinstance(item, kind) for item in items):
+                raise TypeError("%s must contain %s values" % (name, kind.__name__))
+            object.__setattr__(self, name, items)
+        if any(int(item.unit_id) != int(self.unit_id) for item in self.installs):
+            raise ValueError("Installed assignments must belong to the changed unit")
+        touched = [item.assignment_id for item in self.removals] + [
+            item.assignment_id for item in self.corrections
+        ]
+        if len(touched) != len(set(touched)):
+            raise ValueError("An assignment can be removed or corrected only once per change")
+        if not (self.removals or self.corrections or self.installs):
+            raise ValueError("The switch setup change is empty")
+
+
+@dataclass(frozen=True)
+class SwitchSetupChangeRecord:
+    active: tuple
+    removed: tuple
+    corrected: tuple
+    installed: tuple
+    attestations: tuple
+
+
+def correction_history_entry(
+    current: AssignmentRecord,
+    correction: AssignmentCorrectionSpec,
+    corrected_at_utc: datetime,
+    corrected_by: str,
+) -> dict | None:
+    """Return the audit entry for a correction, or None when nothing changes."""
+
+    before = {name: getattr(current, name) for name in CORRECTABLE_ASSIGNMENT_FIELDS}
+    after = correction.values()
+    changed = {name for name in CORRECTABLE_ASSIGNMENT_FIELDS if before[name] != after[name]}
+    firmware_changed = (
+        correction.board_firmware is not None
+        and dict(correction.board_firmware) != dict(current.board_firmware or {})
+    )
+    if not changed and not firmware_changed:
+        return None
+    if correction.kind == CORRECTION_KIND_BOARD_REPLACED and "board_serial" not in changed:
+        raise ValueError("A board replacement must record a different board serial")
+    entry = {
+        "kind": correction.kind,
+        "corrected_at_utc": require_utc(corrected_at_utc, "Correction time").isoformat(),
+        "corrected_by": require_text(corrected_by, "Corrected by"),
+        "reason": correction.reason,
+        "before": {name: before[name] for name in sorted(changed)},
+        "after": {name: after[name] for name in sorted(changed)},
+    }
+    if firmware_changed:
+        entry["board_firmware_before"] = (
+            dict(current.board_firmware) if current.board_firmware is not None else None
+        )
+        entry["board_firmware_after"] = dict(correction.board_firmware)
+    return entry
+
+
+def corrected_assignment(
+    current: AssignmentRecord, correction: AssignmentCorrectionSpec, entry: dict | None
+) -> AssignmentRecord:
+    """Apply a validated correction to an in-memory assignment record."""
+
+    from dataclasses import replace
+
+    if entry is None:
+        return current
+    return replace(
+        current,
+        **correction.values(),
+        board_firmware=(
+            correction.board_firmware
+            if correction.board_firmware is not None
+            else current.board_firmware
+        ),
+        correction_history=tuple(current.correction_history) + (entry,),
+    )
+
+
+def validate_active_switch_set(assignments) -> None:
+    """Mirror the SQL active-set indexes plus the single/multi exclusivity rule."""
+
+    items = tuple(assignments)
+    roles = [item.switch_role for item in items]
+    singles = roles.count(SWITCH_ROLE_SINGLE)
+    mains = roles.count(SWITCH_ROLE_MAIN_SELECTOR)
+    serving = roles.count(SWITCH_ROLE_CHANNEL_SERVING)
+    if singles and (mains or serving or singles > 1):
+        raise ValueError("A single-switch assignment must be the unit's only active switch")
+    if mains > 1:
+        raise ValueError("A unit can have only one active main selector")
+    if serving and not mains:
+        raise ValueError("Channel-serving switches need an active main selector")
+    if mains and not serving:
+        raise ValueError("A main selector needs at least one channel-serving switch")
+    for label, values in (
+        ("switch", [item.switch_id for item in items]),
+        ("board", [item.cli_board_number for item in items if item.cli_board_number is not None]),
+        (
+            "selector output",
+            [item.selector_output for item in items if item.selector_output is not None],
+        ),
+    ):
+        if len(values) != len(set(values)):
+            raise ValueError("Each active %s can be used only once per unit" % label)
+    ordered = sorted(
+        (item for item in items if item.switch_role == SWITCH_ROLE_CHANNEL_SERVING),
+        key=lambda item: int(item.channel_start),
+    )
+    for previous, current in zip(ordered, ordered[1:]):
+        if int(current.channel_start) <= int(previous.channel_end):
+            raise ValueError("Active channel-serving ranges overlap")
+
+
+def validate_measurement_run_switch(spec, run_switches) -> None:
+    """Check a measurement's switch identity against its run's switch snapshots.
+
+    Single-switch runs (no snapshots) never name a run switch. On a
+    multi-switch run every customer-channel measurement names the
+    channel-serving switch whose range holds its routed global port, at the
+    matching local port. Extra-port candidates on multi-switch runs are Stage 3.
+    """
+
+    items = tuple(run_switches or ())
+    if not items:
+        if spec.run_switch_id is not None:
+            raise ValueError("A single-switch run cannot record a run switch")
+        return
+    if spec.measurement_role != MEASUREMENT_ROLE_LOGICAL_CHANNEL:
+        raise ValueError("Extra-port testing is not yet supported on multi-switch units")
+    if spec.run_switch_id is None:
+        raise ValueError("A multi-switch run measurement must name its switch")
+    run_switch = next(
+        (item for item in items if int(item.run_switch_id) == int(spec.run_switch_id)),
+        None,
+    )
+    if run_switch is None:
+        raise ValueError("The measurement switch does not belong to this run")
+    port = int(spec.physical_port)
+    if not run_switch.serves(port):
+        raise ValueError("The measurement switch does not serve this channel")
+    if int(spec.local_port) != run_switch.local_port_for(port):
+        raise ValueError("The local port does not match the switch channel range")
 
 
 __all__ = [name for name in globals() if name.endswith(("Record", "Spec"))]

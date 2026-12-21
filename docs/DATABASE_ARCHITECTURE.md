@@ -5,7 +5,12 @@
 Status: implemented through assignment-scoped iterative replacement analysis,
 permanent run voiding, persistent analysis history, and read-only database
 reporting. The current schema includes forward-only migrations through
-`0008_switch_cli_firmware.sql`. Migration 0008 adds nullable CLI firmware JSON
+`0009_multi_switch_units.sql`. Migration 0009 adds per-switch assignments for
+multi-board OSX-150 units, run switch snapshots, measurement switch identity and
+placeholder attestations; see [Multi-switch units](#multi-switch-units-migration-0009).
+It has been applied and tested only on the isolated integration database;
+applying it to `LWBTestDB` or a deployment target is a separate, approved step.
+Migration 0008 adds nullable CLI firmware JSON
 on the physical switch record; applying and verifying it is a separate deployment
 step. It leaves existing rows null and fabricates no historical observations.
 Migration 0007 adds durable active-test sessions
@@ -343,8 +348,54 @@ Rules:
 
 - `initial_channel_map_json` contains valid JSON.
 - Removal cannot precede installation.
-- Filtered unique indexes allow at most one active assignment per unit and at
-  most one active assignment per switch where `removed_at_utc IS NULL`.
+- Filtered unique indexes allow at most one active assignment per switch where
+  `removed_at_utc IS NULL`. Since migration 0009 the per-unit rule allows one
+  active *primary* (`single` or `main_selector`) per unit, plus unique active
+  `cli_board_number` and `selector_output` per unit.
+
+### Multi-switch units (migration 0009)
+
+A multi-board OSX-150 holds several physical switches behind one main selector
+at CLI board `b0`, which every optical path passes through. Board serials name
+electronics only; boards are replaceable. Implemented in the schema,
+`domain/database_records.py`, `domain/switch_setup.py` and both repository
+backends; the Switch Setup dialog, run start and COC use are later Stage 2 slices.
+
+- `UNIT_SWITCH_ASSIGNMENTS.switch_role` is `single` (existing rows, default),
+  `main_selector` (board 0, no channels) or `channel_serving` (board above 0,
+  contiguous customer range `channel_start`-`channel_end`, a unique
+  `selector_output`, optional `extra_port_count`). Also `board_serial`,
+  `board_type`, `board_firmware_json`, and `correction_history_json` for
+  in-place corrections and board-only replacements. CHECK constraints pair each
+  comparison with `IS NOT NULL`, because a CHECK passes on UNKNOWN.
+- The active set of a unit is empty, one `single` assignment alone, or one
+  `main_selector` with at least one channel-serving assignment, with no range
+  overlap. The repositories enforce this; the indexes enforce uniqueness.
+- **Run anchor.** `IL_RUNS.assignment_id` stays `NOT NULL` and names the unit's
+  primary assignment: the single switch, or the main selector. Run numbering,
+  channel maps, extras views and assignment-scoped history therefore keep
+  working unchanged. This replaces the earlier proposal to add `IL_RUNS.unit_id`
+  and make `assignment_id` nullable. Replacing the main selector ends the anchor,
+  matching its effect on every channel.
+- `IL_RUN_SWITCHES` snapshots each switch used by a multi-switch run (role,
+  serial, board, range, output, extra count, per-switch `run_band`,
+  `band_evidence_json`, `firmware_json`). Single-switch runs have no rows.
+  `IL_RUNS.operating_band` may be `Mixed` for summaries.
+- `IL_MEASUREMENTS.run_switch_id` and `local_port` are both null (single-switch
+  runs) or both set. Customer measurements keep `physical_port` = global
+  channel; the repositories require the named switch to serve that port at the
+  matching local port. Extra candidates on multi-switch runs are rejected until
+  Stage 3. `vw_CurrentILMeasurements` exposes both columns and keys extra
+  candidates by run switch and local port.
+- `ASSIGNMENT_ATTESTATIONS` records an operator's statement (name, time,
+  reason) that hardware recorded under an ended `single` placeholder record
+  matches one switch of the new setup for a channel range. Old runs are never
+  rewritten.
+- `apply_switch_setup` applies removals, corrections, installs and attestations
+  atomically, refuses while the unit has an in-progress run, and requires a
+  reason to correct an assignment already referenced by a run snapshot.
+- `SWITCHES.switch_model` and `last_reported_scpi_channel_count` are nullable for
+  internal switches; an identity refresh never erases known values.
 
 ### `IL_RUN_SESSIONS`
 

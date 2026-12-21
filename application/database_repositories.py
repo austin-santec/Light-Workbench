@@ -8,6 +8,10 @@ from uuid import UUID
 from domain.run_sessions import RunSessionCheckpoint, RunSessionRecord
 
 from domain.database_records import (
+    AttestationRecord,
+    RunSwitchRecord,
+    SwitchSetupChangeRecord,
+    SwitchSetupChangeSpec,
     AssignmentRecord,
     AssignmentSpec,
     ChannelMapRecord,
@@ -62,7 +66,15 @@ class SwitchRepository(Protocol):
 class AssignmentRepository(Protocol):
     def get_assignment(self, assignment_id: int) -> AssignmentRecord | None: ...
 
-    def get_active(self, unit_id: int) -> AssignmentRecord | None: ...
+    def get_active(self, unit_id: int) -> AssignmentRecord | None:
+        """The unit's run anchor: its single switch or its main selector."""
+        ...
+
+    def active_for_unit(self, unit_id: int) -> tuple[AssignmentRecord, ...]: ...
+
+    def apply_switch_setup(self, change: SwitchSetupChangeSpec) -> SwitchSetupChangeRecord: ...
+
+    def attestations_for_unit(self, unit_id: int) -> tuple[AttestationRecord, ...]: ...
 
     def get_active_for_switch(self, switch_id: int) -> AssignmentRecord | None: ...
 
@@ -109,6 +121,10 @@ class RunRepository(Protocol):
     ): ...
 
     def get(self, run_id: int) -> RunRecord | None: ...
+
+    def run_switches_for_run(self, run_id: int) -> tuple[RunSwitchRecord, ...]: ...
+
+    def run_switches_for_runs(self, run_ids) -> tuple[RunSwitchRecord, ...]: ...
 
     def finish(
         self,

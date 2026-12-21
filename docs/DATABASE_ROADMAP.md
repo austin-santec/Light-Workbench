@@ -13,7 +13,14 @@ without changing the schema or migration history.
 
 ## Milestone 0 - Freeze the database contract
 
-Current extension (2026-12-01): migration 0008 adds nullable
+Current extension (2026-12-21): migration 0009 adds multi-switch unit roles,
+`IL_RUN_SWITCHES`, measurement `run_switch_id`/`local_port`, and
+`ASSIGNMENT_ATTESTATIONS` (DATABASE_ARCHITECTURE, Multi-switch units). Records,
+both repository backends and tests are implemented and SQL-verified on
+`LWBTestDB_Integration` only. Applying 0009 to `LWBTestDB` or deployment targets,
+and the Switch Setup, run-start and COC slices, remain open.
+
+Previous extension (2026-12-01): migration 0008 adds nullable
 `SWITCHES.cli_firmware_json` for latest successful OSX-150 fw observations.
 New runs retain their own firmware snapshot in existing hardware JSON.
 No new table or historical import is introduced. Source/repository/UI support

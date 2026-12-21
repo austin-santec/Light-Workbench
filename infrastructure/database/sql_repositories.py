@@ -9,6 +9,14 @@ from decimal import Decimal
 from uuid import UUID
 
 from domain.database_records import (
+    AttestationRecord,
+    RunSwitchRecord,
+    SwitchSetupChangeRecord,
+    SwitchSetupChangeSpec,
+    corrected_assignment,
+    correction_history_entry,
+    validate_active_switch_set,
+    validate_measurement_run_switch,
     AssignmentRecord,
     AssignmentSpec,
     ChannelMapRecord,
@@ -51,6 +59,21 @@ from infrastructure.database.run_sessions import SqlRunSessions
 def _json(value) -> str:
     serializable = dict(value) if isinstance(value, Mapping) else value
     return json.dumps(serializable, sort_keys=True, separators=(",", ":"))
+
+
+def _plain(value):
+    """Convert immutable mappings and tuples to JSON-serializable values."""
+    if isinstance(value, Mapping):
+        return {str(key): _plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    return value
+
+
+def _optional_json(value) -> str | None:
+    return None if value is None else json.dumps(
+        _plain(value), sort_keys=True, separators=(",", ":")
+    )
 
 
 def _mapping(value: str) -> dict:
@@ -180,8 +203,11 @@ class SqlRepositories(SqlRunSessions):
                 cursor.execute(
                     """
                     UPDATE dbo.SWITCHES SET
-                        switch_model = ?, firmware_version = ?,
-                        last_reported_scpi_channel_count = ?,
+                        switch_model = COALESCE(?, switch_model),
+                        firmware_version = COALESCE(?, firmware_version),
+                        last_reported_scpi_channel_count = COALESCE(
+                            ?, last_reported_scpi_channel_count
+                        ),
                         cli_firmware_json = COALESCE(?, cli_firmware_json),
                         updated_at_utc = SYSUTCDATETIME()
                     WHERE switch_id = ?
@@ -301,10 +327,26 @@ class SqlRepositories(SqlRunSessions):
         with self._factory.transaction() as cursor:
             row = cursor.execute(
                 self._ASSIGNMENT_SELECT
-                + " WHERE assignment.unit_id = ? AND assignment.removed_at_utc IS NULL",
+                + " WHERE assignment.unit_id = ? AND assignment.removed_at_utc IS NULL"
+                " AND assignment.switch_role IN ('single', 'main_selector')",
                 unit_id,
             ).fetchone()
             return self._assignment(row) if row is not None else None
+
+    def active_for_unit(self, unit_id: int) -> tuple[AssignmentRecord, ...]:
+        """Every active assignment of a unit, primary first, then by board."""
+        with self._factory.transaction() as cursor:
+            return self._active_for_unit(cursor, int(unit_id))
+
+    def _active_for_unit(self, cursor, unit_id: int) -> tuple[AssignmentRecord, ...]:
+        rows = cursor.execute(
+            self._ASSIGNMENT_SELECT
+            + " WHERE assignment.unit_id = ? AND assignment.removed_at_utc IS NULL"
+            " ORDER BY CASE WHEN assignment.switch_role = 'channel_serving'"
+            " THEN 1 ELSE 0 END, assignment.cli_board_number, assignment.assignment_id",
+            unit_id,
+        ).fetchall()
+        return tuple(self._assignment(row) for row in rows)
 
     def get_active_for_switch(self, switch_id: int) -> AssignmentRecord | None:
         with self._factory.transaction() as cursor:
@@ -329,12 +371,26 @@ class SqlRepositories(SqlRunSessions):
     def install(self, spec: AssignmentSpec) -> AssignmentRecord:
         channel_map = {str(key): value for key, value in spec.initial_channel_map.items()}
         with self._factory.transaction() as cursor:
-            assignment_id = cursor.execute(
+            assignment_id = self._insert_assignment(cursor, spec)
+            row = cursor.execute(
+                self._ASSIGNMENT_SELECT + " WHERE assignment.assignment_id = ?",
+                assignment_id,
+            ).fetchone()
+            return self._assignment(row)
+
+    @staticmethod
+    def _insert_assignment(cursor, spec: AssignmentSpec) -> int:
+        channel_map = {str(key): value for key, value in spec.initial_channel_map.items()}
+        return int(
+            cursor.execute(
                 """
                 INSERT INTO dbo.UNIT_SWITCH_ASSIGNMENTS (
                     unit_id, switch_id, installed_at_utc, installed_by,
-                    initial_channel_map_json, notes
-                ) OUTPUT INSERTED.assignment_id VALUES (?, ?, ?, ?, ?, ?)
+                    initial_channel_map_json, notes, switch_role,
+                    channel_start, channel_end, selector_output, extra_port_count,
+                    cli_board_number, board_serial, board_type, board_firmware_json
+                ) OUTPUT INSERTED.assignment_id
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 spec.unit_id,
                 spec.switch_id,
@@ -342,12 +398,17 @@ class SqlRepositories(SqlRunSessions):
                 spec.installed_by,
                 _json(channel_map),
                 spec.notes,
+                spec.switch_role,
+                spec.channel_start,
+                spec.channel_end,
+                spec.selector_output,
+                spec.extra_port_count,
+                spec.cli_board_number,
+                spec.board_serial,
+                spec.board_type,
+                _optional_json(spec.board_firmware),
             ).fetchone()[0]
-            row = cursor.execute(
-                self._ASSIGNMENT_SELECT + " WHERE assignment.assignment_id = ?",
-                assignment_id,
-            ).fetchone()
-            return self._assignment(row)
+        )
 
     def remove(
         self,
@@ -428,20 +489,7 @@ class SqlRepositories(SqlRunSessions):
                 removal_reason,
                 assignment_id,
             )
-            new_id = cursor.execute(
-                """
-                INSERT INTO dbo.UNIT_SWITCH_ASSIGNMENTS (
-                    unit_id, switch_id, installed_at_utc, installed_by,
-                    initial_channel_map_json, notes
-                ) OUTPUT INSERTED.assignment_id VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                replacement.unit_id,
-                replacement.switch_id,
-                replacement.installed_at_utc,
-                replacement.installed_by,
-                _json(channel_map),
-                replacement.notes,
-            ).fetchone()[0]
+            new_id = self._insert_assignment(cursor, replacement)
             row = cursor.execute(
                 self._ASSIGNMENT_SELECT + " WHERE assignment.assignment_id = ?",
                 new_id,
@@ -552,20 +600,7 @@ class SqlRepositories(SqlRunSessions):
                     reason,
                     assignment_id,
                 )
-            new_id = cursor.execute(
-                """
-                INSERT INTO dbo.UNIT_SWITCH_ASSIGNMENTS (
-                    unit_id, switch_id, installed_at_utc, installed_by,
-                    initial_channel_map_json, notes
-                ) OUTPUT INSERTED.assignment_id VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                spec.unit_id,
-                spec.switch_id,
-                spec.installed_at_utc,
-                spec.installed_by,
-                _json(channel_map),
-                spec.notes,
-            ).fetchone()[0]
+            new_id = self._insert_assignment(cursor, spec)
             installed = self._assignment(
                 cursor.execute(
                     self._ASSIGNMENT_SELECT + " WHERE assignment.assignment_id = ?",
@@ -680,20 +715,7 @@ class SqlRepositories(SqlRunSessions):
                         reason,
                         int(row[0]),
                     )
-                target_assignment_id = cursor.execute(
-                    """
-                    INSERT INTO dbo.UNIT_SWITCH_ASSIGNMENTS (
-                        unit_id, switch_id, installed_at_utc, installed_by,
-                        initial_channel_map_json, notes
-                    ) OUTPUT INSERTED.assignment_id VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                    assignment.unit_id,
-                    assignment.switch_id,
-                    assignment.installed_at_utc,
-                    assignment.installed_by,
-                    _json(channel_map),
-                    assignment.notes,
-                ).fetchone()[0]
+                target_assignment_id = self._insert_assignment(cursor, assignment)
                 assignment_record = self._assignment(
                     cursor.execute(
                         self._ASSIGNMENT_SELECT
@@ -784,7 +806,10 @@ class SqlRepositories(SqlRunSessions):
                     """,
                     unit_id,
                 ).fetchone()[0]
-                return self._insert_run(cursor, spec.with_run_number(run_number))
+                record = self._insert_run(cursor, spec.with_run_number(run_number))
+                if spec.run_switches:
+                    self._insert_run_switches(cursor, record, unit_id, spec.run_switches)
+                return record
         except Exception:
             existing = self.get_by_uuid(spec.client_run_uuid)
             if existing is not None:
@@ -1124,17 +1149,20 @@ class SqlRepositories(SqlRunSessions):
                 self._validate_measurement_run(cursor, spec)
                 if spec.measurement_role == MEASUREMENT_ROLE_LOGICAL_CHANNEL:
                     identity_sql = "logical_channel = ?"
-                    identity_value = spec.logical_channel
+                    identity_values = (spec.logical_channel,)
+                elif spec.run_switch_id is not None:
+                    identity_sql = "run_switch_id = ? AND local_port = ?"
+                    identity_values = (spec.run_switch_id, spec.local_port)
                 else:
-                    identity_sql = "physical_port = ?"
-                    identity_value = spec.physical_port
+                    identity_sql = "run_switch_id IS NULL AND physical_port = ?"
+                    identity_values = (spec.physical_port,)
                 attempt_number = cursor.execute(
                     "SELECT COALESCE(MAX(attempt_number), 0) + 1 "
                     "FROM dbo.IL_MEASUREMENTS WHERE run_id = ? "
                     "AND measurement_role = ? AND " + identity_sql,
                     spec.run_id,
                     spec.measurement_role,
-                    identity_value,
+                    *identity_values,
                 ).fetchone()[0]
                 return self._insert_measurement(
                     cursor,
@@ -1185,6 +1213,8 @@ class SqlRepositories(SqlRunSessions):
                     raise ValueError("Logical channel exceeds the front-panel channel count")
             elif int(spec.physical_port) <= boundary:
                 raise ValueError("Extra-candidate physical port must exceed the front-panel channel count")
+        run_switches = self._run_switches(cursor, (int(spec.run_id),))
+        validate_measurement_run_switch(spec, run_switches)
 
     def _insert_measurement(self, cursor, spec: MeasurementSpec) -> MeasurementRecord:
         measurement_id = cursor.execute(
@@ -1194,9 +1224,10 @@ class SqlRepositories(SqlRunSessions):
                 measurement_role,
                 attempt_number, wavelength_1_nm, wavelength_1_il_db,
                 wavelength_2_nm, wavelength_2_il_db,
-                reference_snapshot_json, written_at_utc, written_by
+                reference_snapshot_json, written_at_utc, written_by,
+                run_switch_id, local_port
             ) OUTPUT INSERTED.measurement_id
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             str(spec.measurement_uuid),
             spec.run_id,
@@ -1211,6 +1242,8 @@ class SqlRepositories(SqlRunSessions):
             _json(spec.reference_snapshot),
             spec.written_at_utc,
             spec.written_by,
+            spec.run_switch_id,
+            spec.local_port,
         ).fetchone()[0]
         row = cursor.execute(
             self._MEASUREMENT_SELECT + " WHERE measurement.measurement_id = ?",
@@ -1945,6 +1978,307 @@ class SqlRepositories(SqlRunSessions):
         ).fetchone()
         return UnitRecord(*row)
 
+    # -- Multi-switch units -------------------------------------------------
+
+    def _insert_run_switches(self, cursor, run: RunRecord, unit_id: int, run_switches) -> None:
+        active = {item.assignment_id: item for item in self._active_for_unit(cursor, unit_id)}
+        for item in run_switches:
+            assignment = active.get(int(item.assignment_id))
+            if assignment is None:
+                raise ValueError("Run switches must be active assignments of the run's unit")
+            if assignment.switch_role != item.switch_role:
+                raise ValueError("A run switch must keep its assignment's role")
+            cursor.execute(
+                """
+                INSERT INTO dbo.IL_RUN_SWITCHES (
+                    run_id, assignment_id, switch_role, switch_serial,
+                    cli_board_number, board_serial, board_type, selector_output,
+                    channel_start, channel_end, extra_port_count, run_band,
+                    band_evidence_json, firmware_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                run.run_id,
+                item.assignment_id,
+                item.switch_role,
+                item.switch_serial,
+                item.cli_board_number,
+                item.board_serial,
+                item.board_type,
+                item.selector_output,
+                item.channel_start,
+                item.channel_end,
+                item.extra_port_count,
+                item.run_band,
+                _optional_json(item.band_evidence),
+                _optional_json(item.firmware),
+            )
+
+    def _run_switches(self, cursor, run_ids) -> tuple[RunSwitchRecord, ...]:
+        ids = tuple(int(value) for value in run_ids)
+        if not ids:
+            return ()
+        placeholders = ", ".join("?" for _ in ids)
+        rows = cursor.execute(
+            """
+            SELECT run_switch_id, run_id, assignment_id, switch_role, switch_serial,
+                cli_board_number, board_serial, board_type, selector_output,
+                channel_start, channel_end, extra_port_count, run_band,
+                band_evidence_json, firmware_json
+            FROM dbo.IL_RUN_SWITCHES
+            WHERE run_id IN (%s)
+            ORDER BY run_id, cli_board_number
+            """ % placeholders,
+            *ids,
+        ).fetchall()
+        return tuple(
+            RunSwitchRecord(
+                run_switch_id=row[0],
+                run_id=row[1],
+                assignment_id=row[2],
+                switch_role=row[3],
+                switch_serial=row[4],
+                cli_board_number=row[5],
+                board_serial=row[6],
+                board_type=row[7],
+                selector_output=row[8],
+                channel_start=row[9],
+                channel_end=row[10],
+                extra_port_count=row[11],
+                run_band=row[12],
+                band_evidence=_mapping(row[13]) if row[13] is not None else None,
+                firmware=_mapping(row[14]) if row[14] is not None else None,
+            )
+            for row in rows
+        )
+
+    def run_switches_for_run(self, run_id: int) -> tuple[RunSwitchRecord, ...]:
+        with self._factory.transaction() as cursor:
+            return self._run_switches(cursor, (int(run_id),))
+
+    def run_switches_for_runs(self, run_ids) -> tuple[RunSwitchRecord, ...]:
+        with self._factory.transaction() as cursor:
+            return self._run_switches(cursor, tuple(run_ids))
+
+    def attestations_for_unit(self, unit_id: int) -> tuple[AttestationRecord, ...]:
+        with self._factory.transaction() as cursor:
+            rows = cursor.execute(
+                """
+                SELECT attestation.attestation_id,
+                    attestation.placeholder_assignment_id,
+                    attestation.attested_assignment_id, attestation.channel_start,
+                    attestation.channel_end, attestation.attested_by,
+                    attestation.attested_at_utc, attestation.reason
+                FROM dbo.ASSIGNMENT_ATTESTATIONS AS attestation
+                INNER JOIN dbo.UNIT_SWITCH_ASSIGNMENTS AS placeholder
+                    ON placeholder.assignment_id = attestation.placeholder_assignment_id
+                WHERE placeholder.unit_id = ?
+                ORDER BY attestation.attestation_id
+                """,
+                int(unit_id),
+            ).fetchall()
+            return tuple(self._attestation(row) for row in rows)
+
+    @staticmethod
+    def _attestation(row) -> AttestationRecord:
+        return AttestationRecord(
+            attestation_id=row[0],
+            placeholder_assignment_id=row[1],
+            attested_assignment_id=row[2],
+            channel_start=row[3],
+            channel_end=row[4],
+            attested_by=row[5],
+            attested_at_utc=_utc(row[6]),
+            reason=row[7],
+        )
+
+    def apply_switch_setup(self, change: SwitchSetupChangeSpec) -> SwitchSetupChangeRecord:
+        """Atomically remove, correct and install a unit's switch assignments."""
+        with self._factory.transaction() as cursor:
+            unit = cursor.execute(
+                "SELECT unit_id FROM dbo.UNITS WITH (UPDLOCK, HOLDLOCK) WHERE unit_id = ?",
+                change.unit_id,
+            ).fetchone()
+            if unit is None:
+                raise ValueError("The unit does not exist")
+            in_progress = cursor.execute(
+                """
+                SELECT TOP 1 run.run_id
+                FROM dbo.IL_RUNS AS run WITH (UPDLOCK, HOLDLOCK)
+                INNER JOIN dbo.UNIT_SWITCH_ASSIGNMENTS AS assignment
+                    ON assignment.assignment_id = run.assignment_id
+                WHERE assignment.unit_id = ? AND run.completion_status = 'in_progress'
+                """,
+                change.unit_id,
+            ).fetchone()
+            if in_progress is not None:
+                raise ValueError(
+                    "Finish or stop the unit's in-progress run before changing its switch setup"
+                )
+            active = {
+                item.assignment_id: item
+                for item in self._active_for_unit(cursor, change.unit_id)
+            }
+            removed = []
+            for removal in change.removals:
+                current = active.pop(int(removal.assignment_id), None)
+                if current is None:
+                    raise ValueError("Only active assignments of this unit can be removed")
+                if change.changed_at_utc < current.installed_at_utc:
+                    raise ValueError("Removal time cannot precede installation")
+                cursor.execute(
+                    """
+                    UPDATE dbo.UNIT_SWITCH_ASSIGNMENTS SET
+                        removed_at_utc = ?, removed_by = ?, removal_reason = ?,
+                        updated_at_utc = SYSUTCDATETIME()
+                    WHERE assignment_id = ? AND removed_at_utc IS NULL
+                    """,
+                    change.changed_at_utc,
+                    change.changed_by,
+                    removal.reason,
+                    current.assignment_id,
+                )
+                removed.append(current.assignment_id)
+            corrected = []
+            for correction in change.corrections:
+                current = active.get(int(correction.assignment_id))
+                if current is None:
+                    raise ValueError("Only active assignments of this unit can be corrected")
+                entry = correction_history_entry(
+                    current, correction, change.changed_at_utc, change.changed_by
+                )
+                if entry is None:
+                    continue
+                referenced = cursor.execute(
+                    "SELECT TOP 1 1 FROM dbo.IL_RUN_SWITCHES WHERE assignment_id = ?",
+                    current.assignment_id,
+                ).fetchone()
+                if referenced is not None and not correction.reason:
+                    raise ValueError(
+                        "A reason is required to correct a switch used by earlier runs"
+                    )
+                updated = corrected_assignment(current, correction, entry)
+                cursor.execute(
+                    """
+                    UPDATE dbo.UNIT_SWITCH_ASSIGNMENTS SET
+                        cli_board_number = ?, board_serial = ?, board_type = ?,
+                        selector_output = ?, channel_start = ?, channel_end = ?,
+                        extra_port_count = ?, board_firmware_json = ?,
+                        correction_history_json = ?,
+                        updated_at_utc = SYSUTCDATETIME()
+                    WHERE assignment_id = ? AND removed_at_utc IS NULL
+                    """,
+                    updated.cli_board_number,
+                    updated.board_serial,
+                    updated.board_type,
+                    updated.selector_output,
+                    updated.channel_start,
+                    updated.channel_end,
+                    updated.extra_port_count,
+                    _optional_json(updated.board_firmware),
+                    _optional_json(updated.correction_history),
+                    updated.assignment_id,
+                )
+                active[updated.assignment_id] = updated
+                corrected.append(updated.assignment_id)
+            installed = []
+            for spec in change.installs:
+                conflict = cursor.execute(
+                    """
+                    SELECT assignment_id FROM dbo.UNIT_SWITCH_ASSIGNMENTS
+                        WITH (UPDLOCK, HOLDLOCK)
+                    WHERE switch_id = ? AND removed_at_utc IS NULL
+                    """,
+                    spec.switch_id,
+                ).fetchone()
+                if conflict is not None:
+                    raise ValueError("A switch in the new setup is active in another assignment")
+                new_id = self._insert_assignment(cursor, spec)
+                installed.append(new_id)
+            final = self._active_for_unit(cursor, change.unit_id)
+            validate_active_switch_set(final)
+            by_board = {
+                item.cli_board_number: item
+                for item in final
+                if item.cli_board_number is not None
+            }
+            attestation_ids = []
+            for pending in change.attestations:
+                attested = by_board.get(int(pending.attested_cli_board_number))
+                if attested is None or not (
+                    attested.serves(pending.channel_start)
+                    and attested.serves(pending.channel_end)
+                ):
+                    raise ValueError(
+                        "An attestation must cover channels served by its switch"
+                    )
+                placeholder = cursor.execute(
+                    """
+                    SELECT unit_id, switch_role, removed_at_utc
+                    FROM dbo.UNIT_SWITCH_ASSIGNMENTS WHERE assignment_id = ?
+                    """,
+                    pending.placeholder_assignment_id,
+                ).fetchone()
+                if (
+                    placeholder is None
+                    or int(placeholder[0]) != change.unit_id
+                    or placeholder[1] != "single"
+                    or placeholder[2] is None
+                ):
+                    raise ValueError(
+                        "Attestations must name an ended single-switch record of this unit"
+                    )
+                attestation_ids.append(
+                    int(
+                        cursor.execute(
+                            """
+                            INSERT INTO dbo.ASSIGNMENT_ATTESTATIONS (
+                                placeholder_assignment_id, attested_assignment_id,
+                                channel_start, channel_end, attested_by,
+                                attested_at_utc, reason
+                            ) OUTPUT INSERTED.attestation_id
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            pending.placeholder_assignment_id,
+                            attested.assignment_id,
+                            pending.channel_start,
+                            pending.channel_end,
+                            change.changed_by,
+                            change.changed_at_utc,
+                            pending.reason,
+                        ).fetchone()[0]
+                    )
+                )
+
+            def load(assignment_id):
+                return self._assignment(
+                    cursor.execute(
+                        self._ASSIGNMENT_SELECT + " WHERE assignment.assignment_id = ?",
+                        assignment_id,
+                    ).fetchone()
+                )
+
+            attestations = tuple(
+                self._attestation(
+                    cursor.execute(
+                        """
+                        SELECT attestation_id, placeholder_assignment_id,
+                            attested_assignment_id, channel_start, channel_end,
+                            attested_by, attested_at_utc, reason
+                        FROM dbo.ASSIGNMENT_ATTESTATIONS WHERE attestation_id = ?
+                        """,
+                        attestation_id,
+                    ).fetchone()
+                )
+                for attestation_id in attestation_ids
+            )
+            return SwitchSetupChangeRecord(
+                active=final,
+                removed=tuple(load(item) for item in removed),
+                corrected=tuple(load(item) for item in corrected),
+                installed=tuple(load(item) for item in installed),
+                attestations=attestations,
+            )
+
     @staticmethod
     def _switch_record(row) -> SwitchRecord:
         return SwitchRecord(*row[:6], cli_firmware=_mapping(row[6]) if row[6] is not None else None)
@@ -1967,6 +2301,16 @@ class SqlRepositories(SqlRunSessions):
         return AssignmentRecord(
             row[0], row[1], row[2], _utc(row[3]), row[4], mapping,
             _utc(row[6]), row[7], row[8], row[9],
+            switch_role=row[10],
+            channel_start=row[11],
+            channel_end=row[12],
+            selector_output=row[13],
+            extra_port_count=row[14],
+            cli_board_number=row[15],
+            board_serial=row[16],
+            board_type=row[17],
+            board_firmware=_mapping(row[18]) if row[18] is not None else None,
+            correction_history=tuple(json.loads(row[19])) if row[19] is not None else (),
         )
 
     def _run_by_id(self, cursor, run_id: int) -> RunRecord:
@@ -1997,6 +2341,7 @@ class SqlRepositories(SqlRunSessions):
             wavelength_2_nm=row[8], wavelength_2_il_db=Decimal(row[9]),
             reference_snapshot=_mapping(row[10]), written_at_utc=_utc(row[11]),
             written_by=row[12], measurement_role=row[13],
+            run_switch_id=row[14], local_port=row[15],
         )
 
     @staticmethod
@@ -2071,7 +2416,12 @@ class SqlRepositories(SqlRunSessions):
         SELECT assignment.assignment_id, assignment.unit_id, assignment.switch_id,
             assignment.installed_at_utc, assignment.installed_by,
             assignment.initial_channel_map_json, assignment.removed_at_utc,
-            assignment.removed_by, assignment.removal_reason, assignment.notes
+            assignment.removed_by, assignment.removal_reason, assignment.notes,
+            assignment.switch_role, assignment.channel_start, assignment.channel_end,
+            assignment.selector_output, assignment.extra_port_count,
+            assignment.cli_board_number, assignment.board_serial,
+            assignment.board_type, assignment.board_firmware_json,
+            assignment.correction_history_json
         FROM dbo.UNIT_SWITCH_ASSIGNMENTS AS assignment
     """
     _RUN_SELECT = """
@@ -2092,7 +2442,8 @@ class SqlRepositories(SqlRunSessions):
             measurement.wavelength_1_nm, measurement.wavelength_1_il_db,
             measurement.wavelength_2_nm, measurement.wavelength_2_il_db,
             measurement.reference_snapshot_json, measurement.written_at_utc,
-            measurement.written_by, measurement.measurement_role
+            measurement.written_by, measurement.measurement_role,
+            measurement.run_switch_id, measurement.local_port
         FROM dbo.IL_MEASUREMENTS AS measurement
     """
     _CURRENT_MEASUREMENT_SELECT = _MEASUREMENT_SELECT.replace(

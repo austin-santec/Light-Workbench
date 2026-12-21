@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+import uuid
 from dataclasses import replace
 from pathlib import Path
 
@@ -94,10 +95,11 @@ class MigrationDiscoveryTests(unittest.TestCase):
     def test_bundled_migrations_are_discovered(self):
         migrations = discover_migrations()
 
-        self.assertEqual([item.migration_id for item in migrations], [1, 2, 3, 4, 5, 6, 7, 8])
+        self.assertEqual([item.migration_id for item in migrations], [1, 2, 3, 4, 5, 6, 7, 8, 9])
         self.assertEqual(migrations[0].name, "initial_schema")
         self.assertEqual(migrations[1].name, "nonnegative_measurement_losses")
-        self.assertEqual(migrations[-1].name, "switch_cli_firmware")
+        self.assertEqual(migrations[7].name, "switch_cli_firmware")
+        self.assertEqual(migrations[-1].name, "multi_switch_units")
         self.assertIn("UX_IL_RUN_SESSIONS_open", migrations[6].script)
         self.assertIn("vw_RunTimingSummary", migrations[6].script)
         self.assertIn("last_reported_scpi_channel_count", migrations[5].script)
@@ -242,7 +244,7 @@ class SqlServerMigrationIntegrationTests(unittest.TestCase):
             INSERT INTO dbo.SWITCHES (
                 switch_serial,
                 switch_model,
-                physical_channel_count
+                last_reported_scpi_channel_count
             )
             OUTPUT INSERTED.switch_id
             VALUES (?, ?, ?)
@@ -329,6 +331,8 @@ class SqlServerMigrationIntegrationTests(unittest.TestCase):
                 "UNIT_SWITCH_ASSIGNMENTS",
                 "IL_RUNS",
                 "IL_RUN_SESSIONS",
+                "IL_RUN_SWITCHES",
+                "ASSIGNMENT_ATTESTATIONS",
                 "IL_MEASUREMENTS",
                 "CHANNEL_REPLACEMENTS",
                 "DESIGNATED_SPARES",
@@ -355,7 +359,147 @@ class SqlServerMigrationIntegrationTests(unittest.TestCase):
         ).apply()
 
         self.assertEqual(result.applied_ids, ())
-        self.assertEqual(result.current_version, 8)
+        self.assertEqual(result.current_version, 9)
+
+    def _insert_switch(self, cursor, serial):
+        return cursor.execute(
+            """
+            INSERT INTO dbo.SWITCHES (switch_serial)
+            OUTPUT INSERTED.switch_id VALUES (?)
+            """,
+            serial,
+        ).fetchval()
+
+    def _insert_role_assignment(self, cursor, unit_id, switch_id, role, **fields):
+        return cursor.execute(
+            """
+            INSERT INTO dbo.UNIT_SWITCH_ASSIGNMENTS (
+                unit_id, switch_id, installed_at_utc, installed_by,
+                initial_channel_map_json, switch_role, cli_board_number,
+                channel_start, channel_end, selector_output, extra_port_count
+            )
+            OUTPUT INSERTED.assignment_id
+            VALUES (?, ?, SYSUTCDATETIME(), 'integration-test', '{}', ?, ?, ?, ?, ?, ?)
+            """,
+            unit_id,
+            switch_id,
+            role,
+            fields.get("board"),
+            fields.get("start"),
+            fields.get("end"),
+            fields.get("output"),
+            fields.get("extra"),
+        ).fetchval()
+
+    def test_multi_switch_layout_constraints(self):
+        cursor = self.connection.cursor()
+        unit_id = cursor.execute(
+            "INSERT INTO dbo.UNITS (main_board_serial) OUTPUT INSERTED.unit_id VALUES (?)",
+            f"integration-multi-{uuid.uuid4()}",
+        ).fetchval()
+        prefix = str(uuid.uuid4())[:8]
+        main = self._insert_switch(cursor, f"{prefix}-main")
+        first = self._insert_switch(cursor, f"{prefix}-a")
+        second = self._insert_switch(cursor, f"{prefix}-b")
+        third = self._insert_switch(cursor, f"{prefix}-c")
+        main_id = self._insert_role_assignment(
+            cursor, unit_id, main, "main_selector", board=0
+        )
+        first_id = self._insert_role_assignment(
+            cursor, unit_id, first, "channel_serving", board=1, start=1, end=36, output=1
+        )
+        self._insert_role_assignment(
+            cursor, unit_id, second, "channel_serving",
+            board=2, start=37, end=72, output=2, extra=3,
+        )
+        role = cursor.execute(
+            "SELECT switch_role FROM dbo.UNIT_SWITCH_ASSIGNMENTS WHERE assignment_id = ?",
+            main_id,
+        ).fetchval()
+        self.assertEqual(role, "main_selector")
+
+        invalid = (
+            ("single", {"board": 3}),  # second primary / single with board
+            ("main_selector", {"board": 0}),  # second main selector
+            ("channel_serving", {"board": 1, "start": 73, "end": 108, "output": 3}),
+            ("channel_serving", {"board": 3, "start": 73, "end": 108, "output": 2}),
+            ("channel_serving", {"board": 0, "start": 73, "end": 108, "output": 3}),
+            ("channel_serving", {"board": 3, "start": 80, "end": 73, "output": 3}),
+            ("channel_serving", {"board": 3, "start": 73, "end": 108}),
+        )
+        for role_name, fields in invalid:
+            cursor.execute("SAVE TRANSACTION before_invalid")
+            with self.subTest(role=role_name, fields=fields):
+                with self.assertRaises(self.pyodbc.IntegrityError):
+                    self._insert_role_assignment(
+                        cursor, unit_id, third, role_name, **fields
+                    )
+            cursor.execute("ROLLBACK TRANSACTION before_invalid")
+
+        run_id = self._create_run(main_id, str(uuid.uuid4()))
+        run_switch_id = cursor.execute(
+            """
+            INSERT INTO dbo.IL_RUN_SWITCHES (
+                run_id, assignment_id, switch_role, switch_serial, cli_board_number,
+                selector_output, channel_start, channel_end, run_band, band_evidence_json
+            )
+            OUTPUT INSERTED.run_switch_id
+            VALUES (?, ?, 'channel_serving', ?, 1, 1, 1, 36, 'O band', '{}')
+            """,
+            run_id,
+            first_id,
+            f"{prefix}-a",
+        ).fetchval()
+        self.assertGreater(run_switch_id, 0)
+        cursor.execute("SAVE TRANSACTION before_bad_snapshot")
+        with self.assertRaises(self.pyodbc.IntegrityError):
+            cursor.execute(
+                """
+                INSERT INTO dbo.IL_RUN_SWITCHES (
+                    run_id, assignment_id, switch_role, switch_serial,
+                    cli_board_number, run_band
+                ) VALUES (?, ?, 'main_selector', ?, 0, 'O band')
+                """,
+                run_id,
+                main_id,
+                f"{prefix}-main",
+            )
+        cursor.execute("ROLLBACK TRANSACTION before_bad_snapshot")
+
+        cursor.execute(
+            """
+            INSERT INTO dbo.ASSIGNMENT_ATTESTATIONS (
+                placeholder_assignment_id, attested_assignment_id, channel_start,
+                channel_end, attested_by, attested_at_utc, reason
+            ) VALUES (?, ?, 1, 36, 'integration-test', SYSUTCDATETIME(), 'unchanged')
+            """,
+            main_id,
+            first_id,
+        )
+        cursor.execute("SAVE TRANSACTION before_bad_attestation")
+        with self.assertRaises(self.pyodbc.IntegrityError):
+            cursor.execute(
+                """
+                INSERT INTO dbo.ASSIGNMENT_ATTESTATIONS (
+                    placeholder_assignment_id, attested_assignment_id, channel_start,
+                    channel_end, attested_by, attested_at_utc, reason
+                ) VALUES (?, ?, 1, 36, 'integration-test', SYSUTCDATETIME(), '  ')
+                """,
+                first_id,
+                main_id,
+            )
+        cursor.execute("ROLLBACK TRANSACTION before_bad_attestation")
+        cursor.close()
+
+    def test_existing_assignments_default_to_single_role(self):
+        cursor = self.connection.cursor()
+        _unit_id, _switch_id, assignment_id = self._create_assignment("default-role")
+        role = cursor.execute(
+            "SELECT switch_role FROM dbo.UNIT_SWITCH_ASSIGNMENTS WHERE assignment_id = ?",
+            assignment_id,
+        ).fetchval()
+        cursor.close()
+        self.assertEqual(role, "single")
 
     def test_switch_cli_firmware_is_nullable_valid_json_without_affecting_scpi(self):
         import json
@@ -451,7 +595,7 @@ class SqlServerMigrationIntegrationTests(unittest.TestCase):
             INSERT INTO dbo.SWITCHES (
                 switch_serial,
                 switch_model,
-                physical_channel_count
+                last_reported_scpi_channel_count
             )
             OUTPUT INSERTED.switch_id
             VALUES (?, ?, ?)
@@ -528,7 +672,7 @@ class SqlServerMigrationIntegrationTests(unittest.TestCase):
             INSERT INTO dbo.SWITCHES (
                 switch_serial,
                 switch_model,
-                physical_channel_count
+                last_reported_scpi_channel_count
             )
             OUTPUT INSERTED.switch_id
             VALUES (?, 'OSX-150', 48)
@@ -626,16 +770,17 @@ class SqlServerMigrationIntegrationTests(unittest.TestCase):
                 wavelength_2_il_db,
                 reference_snapshot_json,
                 written_at_utc,
-                written_by
+                written_by,
+                physical_port
             ) VALUES (?, ?, ?, 1, 1310, 0.5000, 1550, 0.6000, '{}',
-                      SYSUTCDATETIME(), ?)
+                      SYSUTCDATETIME(), ?, ?)
         """
         cursor.execute(
-            insert_sql, measurement_uuid, run_id, 1, "integration-test"
+            insert_sql, measurement_uuid, run_id, 1, "integration-test", 1
         )
         with self.assertRaises(self.pyodbc.IntegrityError):
             cursor.execute(
-                insert_sql, measurement_uuid, run_id, 2, "integration-test"
+                insert_sql, measurement_uuid, run_id, 2, "integration-test", 2
             )
         cursor.close()
 

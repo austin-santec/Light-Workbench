@@ -201,7 +201,50 @@ observations. [TESTING_AND_RELEASE](docs/TESTING_AND_RELEASE.md) owns procedures
 
 ## Recent Implementation Records
 
-### 2026-12-21 — Multi-switch Stage 1: CLI board layout safety gates (uncommitted against `0d6892a`)
+### 2026-12-21 — Multi-switch Stage 2a: migration 0009, records and repositories (committed on `multi-switch-handling`)
+
+- **Approval/status:** the user approved "Start Stage 2" of the multi-switch
+  proposal (revision 4). Slice 2a only. **Implemented / Automated Verified
+  (memory and isolated SQL) / Not applied to `LWBTestDB`**, branch
+  `multi-switch-handling`.
+- **Design decision (deviation from proposal §7, recorded here for review):**
+  `IL_RUNS.assignment_id` stays `NOT NULL` and anchors multi-switch runs on the
+  main-selector (b0) assignment instead of adding `IL_RUNS.unit_id` and making
+  `assignment_id` nullable. b0 is a real switch every path passes through (D10),
+  so run numbering, channel maps, views and assignment-scoped history keep
+  working unchanged. Details: DATABASE_ARCHITECTURE, Multi-switch units.
+- **Change:**
+  - [0009_multi_switch_units.sql](infrastructure/database/sql_migrations/0009_multi_switch_units.sql):
+    assignment roles and board/range/output fields, replaced per-unit active
+    index, `IL_RUN_SWITCHES`, measurement `run_switch_id`/`local_port`,
+    `vw_CurrentILMeasurements` re-created, `ASSIGNMENT_ATTESTATIONS`, nullable
+    internal-switch model/SCPI count, grants.
+  - [domain/switch_setup.py](domain/switch_setup.py): setup rows, equal layout,
+    validation (b0 main selector, coverage, serials, outputs), local-port mapping.
+  - [domain/database_records.py](domain/database_records.py): role fields and
+    validators, `RunSwitchSpec/Record`, `AttestationSpec/Record`,
+    `SwitchSetupChangeSpec`, corrections/board replacement history,
+    `RunStartSpec.run_switches`, measurement switch validation.
+  - SQL and memory repositories: `active_for_unit`, primary-only `get_active`,
+    atomic `apply_switch_setup`, run switches written with `create_next`,
+    `run_switches_for_run(s)`, `attestations_for_unit`, measurement switch fields.
+  - Fixed pre-existing defects: backup verification expected 10 tables/4 views
+    (now named constants, 13/5); SQL migration tests still used the pre-0006
+    `physical_channel_count` column and a measurement insert without
+    `physical_port`.
+- **Checks (Python 3.11-32):** full `python -B -m unittest discover -s tests`
+  1125 OK, 16 skipped (opt-in SQL). With `LWB_TEST_SQL_CONNECTION_STRING` on
+  `LWBTestDB_Integration` after `tools.reset_integration_database`:
+  `tests.test_database_migrations tests.test_database_maintenance
+  tests.test_database_repositories` 36 OK; `tools.verify_database_backup`
+  passed (9 migrations, 13 tables, 5 views, DBCC clean).
+- **Not done:** Switch Setup dialog/reconnect comparison/attestation UI (2b),
+  run start with snapshots and per-switch bands (2c), per-channel eligibility
+  and COC (2d). Migration 0009 must not be applied to `LWBTestDB` without user
+  approval. `get_active` now returns only the primary assignment; existing
+  single-switch callers are unaffected, multi-switch callers come in 2c.
+
+### 2026-12-21 — Multi-switch Stage 1: CLI board layout safety gates (commit `1717391`)
 
 - **Approval/status:** the user approved "Start Stage 1" of the multi-switch
   proposal (revision 4, `temp docs/MULTI_SWITCH_UNITS_PROPOSAL.md`, which is

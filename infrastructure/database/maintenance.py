@@ -14,6 +14,12 @@ RESTORE_VERIFICATION_DATABASE_NAME = "LWBTestDB_RestoreVerification"
 _SAFE_DATABASE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,127}$")
 
 
+# Application tables and views created by the bundled migrations (0001-0009).
+# Update when a migration adds or drops a table or view.
+EXPECTED_SCHEMA_TABLE_COUNT = 13
+EXPECTED_SCHEMA_VIEW_COUNT = 5
+
+
 class DatabaseMaintenanceError(RuntimeError):
     """Raised when a guarded database-maintenance operation cannot complete."""
 
@@ -232,7 +238,11 @@ def verify_backup_restore(
                 "WHERE is_ms_shipped = 0"
             ).fetchone()[0]
         )
-        if migration_count < 1 or table_count != 10 or view_count != 4:
+        if (
+            migration_count < 1
+            or table_count != EXPECTED_SCHEMA_TABLE_COUNT
+            or view_count != EXPECTED_SCHEMA_VIEW_COUNT
+        ):
             raise DatabaseMaintenanceError(
                 "Restored schema validation failed: "
                 f"migrations={migration_count}, tables={table_count}, "
