@@ -26,11 +26,16 @@ from ilm_app import MainWindow
 from infrastructure.database.memory_repositories import InMemoryRepositories
 from tests.test_hardware_connection import FakeSwitch
 from tests.test_switch_firmware import FakeFirmwareManager, info
+from tests.test_switch_boards import single_board_client
 
 
 class MetadataHardwareTests(TestCase):
     def adapter(self):
-        adapter = SantecOpticalSwitch(band_client=MagicMock(), firmware_client=MagicMock())
+        adapter = SantecOpticalSwitch(
+            band_client=MagicMock(),
+            firmware_client=MagicMock(),
+            boards_client=single_board_client(),
+        )
         adapter.instrument = MagicMock()
         adapter.model = "OSX-150"
         adapter.get_ip_address = MagicMock(return_value="192.0.2.15")

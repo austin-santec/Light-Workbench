@@ -12,6 +12,11 @@ coordination: `application/switch_band.py`; operator presentation:
 `ui/switch_band.py` and `ui/switch_band_workflow.py`; fixed CLI band commands:
 `hardware/santec_band.py`. The existing hardware manager serializes these calls.
 
+OSX-150 CLI board layout: `domain/switch_boards.py` parses the `boards` reply
+and models the safety-gate result. `hardware/santec_boards.py` exposes the fixed
+read-only `boards` query. The optical-switch adapter applies the multi-board
+gates (see HARDWARE_ARCHITECTURE).
+
 OSX-150 CLI firmware metadata: `domain/switch_firmware.py`; asynchronous
 collection: `application/switch_firmware.py`; read-only presentation and start
 binding: `ui/switch_firmware.py`. Band and fw clients share the bounded text/status

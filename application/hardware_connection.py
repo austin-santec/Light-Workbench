@@ -1179,6 +1179,10 @@ class ManagedOpticalSwitch(_ManagedDevice):
     def get_ip_address(self):
         return self._invoke("get_ip_address")
 
+    def get_board_layout(self):
+        """Return the CLI board layout result, or None if unsupported."""
+        return self._invoke_optional("get_board_layout")
+
     def read_current_band(self) -> int:
         return self._invoke("read_current_band")
 

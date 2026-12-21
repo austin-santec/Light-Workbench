@@ -201,6 +201,58 @@ observations. [TESTING_AND_RELEASE](docs/TESTING_AND_RELEASE.md) owns procedures
 
 ## Recent Implementation Records
 
+### 2026-12-21 — Multi-switch Stage 1: CLI board layout safety gates (uncommitted against `0d6892a`)
+
+- **Approval/status:** the user approved "Start Stage 1" of the multi-switch
+  proposal (revision 4, `temp docs/MULTI_SWITCH_UNITS_PROPOSAL.md`, which is
+  git-ignored and not an approval record for later stages).
+  **Implemented / Automated Verified / Manual Verification Pending**, branch
+  `multi-switch-handling`, app 1.36.0.
+- **Change:**
+  - [domain/switch_boards.py](domain/switch_boards.py) strictly parses the captured
+    `boards` reply.
+  - [hardware/santec_boards.py](hardware/santec_boards.py) sends only `boards`.
+  - [hardware/optical_switch.py](hardware/optical_switch.py) reads the layout once
+    per verified connection; connect, verify and close clear it. On a multi-board
+    layout it sends no unprefixed band, `fw` or `b0 writereg mems.ch` commands, and
+    reports band and firmware unavailable so the band is selected manually. On an
+    unreadable layout, reads are unchanged, but band writes and direct-port routes
+    are refused.
+  - [application/measurement_worker.py](application/measurement_worker.py) does not
+    offer CLI-direct extras on those layouts (`NOT_OFFERED`, reason
+    `multi_board_unit` / `board_layout_unavailable`); `Extra channels only` fails
+    with the explanation before any route.
+  - [application/hardware_connection.py](application/hardware_connection.py) adds an
+    optional `get_board_layout` proxy.
+  - [ilm_app.py](ilm_app.py) adds the status-bar message.
+  - HARDWARE_ARCHITECTURE and PROJECT_LAYOUT are updated.
+- **Evidence:**
+  - Read-only `LWBTestDB` inspection showed that unit 19259's unprefixed `fw`
+    recorded `motor_xcs` in 6 runs and `mems_rsc_base` in run 8.
+  - Python 3.11 32-bit, `QT_QPA_PLATFORM=offscreen`:
+    - `python -B -m unittest tests.test_switch_boards tests.test_cli_metadata_coordination tests.test_optical_switch tests.test_switch_band tests.test_switch_firmware tests.test_santec_cli tests.test_measurement_worker`:
+      184 tests OK.
+    - `python -B -m unittest discover -s tests`: 1110 OK, 13 skipped (the
+      existing opt-in SQL integration tests).
+  - Ruff and mypy are not installed in either local interpreter: **not run**.
+    The changed modules byte-compile.
+  - Four existing adapter tests now inject a single-board fake.
+- **Manual checks pending:**
+  - Connect 19259: the band falls back to manual with the multi-board message,
+    firmware is shown unavailable, and extras are not offered.
+  - A single-switch OSX-150: the `boards` reply, band detection, fw and CLI extras
+    behave as before.
+  - `boards` framing on other firmware versions.
+  - Packaged build.
+- **Behavior change to note:** multi-board units no longer record CLI firmware
+  or automatic band evidence, by design, because the previous values could not be
+  attributed to a board. If `boards` fails on a single-switch unit, its band
+  writes and CLI extras are refused until it succeeds.
+- **Next:** capture the single-switch `boards` reply and the prefixed
+  `b0 readreg/fw` replies, then Stage 2 (Switch Setup, migration 0009) after its
+  approval.
+- **Commit:** uncommitted.
+
 ### 2026-12-18 — Administrator-only COC failure-limit override (uncommitted against `d954c76`)
 
 - **Approval/status:** user requested a configurable failure limit available

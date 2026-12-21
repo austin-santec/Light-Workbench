@@ -150,7 +150,9 @@ b0 writereg mems.ch <physical port>\r\n
 ```
 
 It does not scan the network, accept arbitrary commands, edit permanent
-mapping, or call `CLOSe?` as a direct-port readback. The raw-TCP default uses
+mapping, or call `CLOSe?` as a direct-port readback. The route is sent only
+after the connection's CLI board layout confirms a single board (see
+"OSX-150 CLI board layout and multi-board units"). The raw-TCP default uses
 CRLF, a 2.0 s connection timeout, a 1.0 s initial response timeout, a 100 ms
 post-byte idle timeout, and a 4096 byte response limit. The initial timeout
 means no response arrived. Once any bytes arrive, the idle timeout completes
@@ -329,6 +331,50 @@ FW type does not infer band capability or change COC/analysis eligibility.
 The supplied fw screenshot is the parser fixture basis. A read-only capture
 attempt at the last-known endpoint on 2026-12-01 timed out; real multiline fw
 framing, supported firmware variants and packaged operation remain unverified.
+
+## OSX-150 CLI board layout and multi-board units
+
+Some OSX-150 units contain several CLI boards: for example a mechanical OPTx
+main selector at `b0` feeding several MEMSx switches. Unit 19259 (288 channels)
+is one such unit. `hardware/santec_boards.py` sends only the read-only `boards`
+command over the same bounded text/status transport. `domain/switch_boards.py`
+strictly parses the captured reply shape, one JSON object mapping each board
+to `"<board serial>, <board type>"`, for example
+`{"b0":"12345, OPTx","b1":"10063, MEMSx"}`. Any other shape, a duplicate
+board, or a nonzero status is rejected. Unknown board types are kept, and no
+capability is inferred from them. Board serials identify the electronics only;
+they are never physical switch serials.
+
+The adapter reads the layout at most once per verified connection. Connect,
+connection verification and close discard it, and a failed read is not cached.
+Its use is limited to safety gates:
+
+- **Multi-board layout:** the unprefixed CLI band reads and writes, `fw` and
+  the `b0 writereg mems.ch` direct-port route are not sent. Connection
+  metadata reports band and firmware unavailable with the reason, so the
+  operator selects the band manually. Before this change, the unprefixed `fw`
+  on unit 19259 answered from different boards on different runs: 6 runs
+  recorded `motor_xcs` and run 8 recorded `mems_rsc_base`. Its recorded firmware
+  and band evidence therefore cannot be attributed to a board.
+- **Unreadable layout:** band and firmware reads keep their existing
+  single-switch behavior. Band writes and direct-port routes are refused until
+  a single-board layout is confirmed, so a write never reaches an unknown board.
+- **Confirmed single-board layout:** existing behavior is unchanged, and the
+  commands remain unprefixed. Which board a single-board unit should name is
+  still to be captured.
+
+The measurement worker checks the layout after CLI IP readiness and before
+offering the CLI-direct extra-port phase. On a multi-board or unreadable
+layout, a full pass emits `NOT_OFFERED` with reason `multi_board_unit` or
+`board_layout_unavailable`, and an `Extra channels only` run fails with the
+explanation before any route. The adapter's route refusal remains as a second
+safety layer. Board-addressed per-switch band, firmware and extra-port support
+is planned with Switch Setup and is not implemented.
+
+The `boards` reply format and the `Invalid register address` replies come from
+one read-only capture on 2026-12-21. Packet framing of `boards` across
+firmware versions, its reply on single-switch units, and the packaged workflow
+remain unverified on hardware.
 
 After a supported switch reaches the Connected state, the main window may use
 the serial already present in `DeviceInfo` as the setup's Main board serial and

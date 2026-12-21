@@ -8292,6 +8292,14 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
             self.statusBar().showMessage(
                 "Internal extra-port safety limit reached; front-panel readings remain saved."
             )
+        elif (details or {}).get("reason") in (
+            "multi_board_unit",
+            "board_layout_unavailable",
+        ):
+            self.statusBar().showMessage(
+                "Front-panel testing complete; extra physical ports were not "
+                "offered. %s" % (details or {}).get("message", "")
+            )
         elif (details or {}).get("reason") == "no_scpi_mapped_extra_channels":
             self.statusBar().showMessage(
                 "Front-panel testing complete; no additional SCPI-mapped channels "

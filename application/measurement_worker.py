@@ -1122,6 +1122,28 @@ class MeasurementWorker(QObject):
                     status="completed",
                 )
                 return False
+            reason, message = self._cli_board_layout_block()
+            if reason:
+                self.extra_port_phase_changed.emit(
+                    ExtraPortPhaseStatus.NOT_OFFERED.value,
+                    int(count),
+                    {
+                        "routing_method": self.extra_channel_routing_method.value,
+                        "configured_channel_count": configured_count,
+                        "reason": reason,
+                        "message": message,
+                        "highest_confirmed_extra_port": self._highest_confirmed_extra_port,
+                    },
+                )
+                self._record(
+                    SupportEventCategory.WORKFLOW,
+                    "extra_ports.phase_completed",
+                    phase_status=ExtraPortPhaseStatus.NOT_OFFERED.value,
+                    routing_method=self.extra_channel_routing_method.value,
+                    reason=reason,
+                    status="completed",
+                )
+                return False
         self._set_extra_phase(ExtraPortPhaseStatus.OFFERED, count)
         details = {
             "routing_method": self.extra_channel_routing_method.value,
@@ -1170,6 +1192,10 @@ class MeasurementWorker(QObject):
                 if self._extra_phase_outcome == "stopped":
                     raise InterruptedError()
                 return
+            reason, message = self._cli_board_layout_block()
+            if reason:
+                self._extra_phase_outcome = "failed"
+                raise RuntimeError(message)
             self._offer_and_run_cli_extra_ports(
                 self.existing_extra_physical_ports,
                 offer_phase=False,
@@ -1178,6 +1204,35 @@ class MeasurementWorker(QObject):
             raise InterruptedError()
         if self._extra_phase_outcome == "failed":
             raise RuntimeError("Extra-channel testing failed before completion.")
+
+    def _cli_board_layout_block(self):
+        """Return (reason, message) when direct CLI routing must not run.
+
+        The fixed ``b0 writereg mems.ch`` route is only qualified on a
+        confirmed single-board unit; on multi-board units b0 is the mechanical
+        main selector. Switches without board-layout support (simulated and
+        test doubles) report None and keep their existing behavior.
+        """
+        get_layout = getattr(self.switch, "get_board_layout", None)
+        layout = get_layout() if callable(get_layout) else None
+        if layout is None:
+            return "", ""
+        message = layout.blocking_message()
+        if not message:
+            reason = ""
+        elif layout.is_multi_board:
+            reason = "multi_board_unit"
+        else:
+            reason = "board_layout_unavailable"
+        self._record(
+            SupportEventCategory.HARDWARE,
+            "extra_ports.cli_board_layout",
+            routing_method=self.extra_channel_routing_method.value,
+            details=message or "confirmed single-board layout",
+            reason=reason or "single_board",
+            status="blocked" if reason else "ready",
+        )
+        return reason, message
 
     def _ensure_cli_ip_ready(self, *, extra_only):
         """Gate CLI extras on the current configured address.

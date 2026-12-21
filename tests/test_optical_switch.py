@@ -20,6 +20,7 @@ from hardware.optical_switch import (
     resolve_santec_switch_profile,
 )
 from osx150_driver import OSX150
+from tests.test_switch_boards import single_board_client
 
 
 class OpticalSwitchAdapterTests(unittest.TestCase):
@@ -207,7 +208,7 @@ class OpticalSwitchAdapterTests(unittest.TestCase):
                 )
 
         router = CliRouter()
-        switch = HardwareOSX150(cli_router=router)
+        switch = HardwareOSX150(cli_router=router, boards_client=single_board_client())
         switch.model = "OSX-150"
         switch.profile = SantecSwitchProfile(model="OSX-150")
         switch.instrument = Instrument()

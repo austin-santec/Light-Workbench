@@ -30,6 +30,7 @@ from tests import test_effective_replacement_analysis as projection_fakes
 from tests import test_hardware_connection as connection_fakes
 from tests import test_measurement_worker as worker_fakes
 from ui.switch_band import BandChangeDialog, BandReadinessDialog
+from tests.test_switch_boards import single_board_client
 
 
 class BandSocket:
@@ -180,7 +181,7 @@ class BandClientTests(unittest.TestCase):
 
     def test_adapter_queries_current_ip_and_preserves_channel_routing(self):
         client = MagicMock()
-        adapter = SantecOpticalSwitch(band_client=client)
+        adapter = SantecOpticalSwitch(band_client=client, boards_client=single_board_client())
         adapter.instrument = MagicMock()
         adapter.model = "OSX-150"
         adapter.get_ip_address = MagicMock(return_value="192.0.2.15")

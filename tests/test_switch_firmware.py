@@ -28,6 +28,7 @@ from infrastructure.database.sql_repositories import SqlRepositories
 from tests import test_hardware_connection as connection_fakes
 from tests import test_switch_band as band_fakes
 from ui.switch_firmware import SwitchFirmwareDialog
+from tests.test_switch_boards import single_board_client
 
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
@@ -98,7 +99,7 @@ class FirmwareHardwareTests(unittest.TestCase):
 
     def test_osx100_does_not_query_ip_or_open_cli(self):
         client = MagicMock()
-        adapter = SantecOpticalSwitch(firmware_client=client)
+        adapter = SantecOpticalSwitch(firmware_client=client, boards_client=single_board_client())
         adapter.instrument = MagicMock()
         adapter.model = "OSX-100"
         adapter.get_ip_address = MagicMock()
@@ -110,7 +111,7 @@ class FirmwareHardwareTests(unittest.TestCase):
     def test_osx150_uses_fresh_ip_without_scpi_routing_commands(self):
         client = MagicMock()
         client.query.return_value = info()
-        adapter = SantecOpticalSwitch(firmware_client=client)
+        adapter = SantecOpticalSwitch(firmware_client=client, boards_client=single_board_client())
         adapter.instrument = MagicMock()
         adapter.model = "OSX-150"
         adapter.get_ip_address = MagicMock(return_value="192.0.2.15")

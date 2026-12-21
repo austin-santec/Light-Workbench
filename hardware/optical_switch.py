@@ -19,8 +19,16 @@ from hardware.visa_errors import (
 )
 from hardware.santec_cli import SantecCliProfile, SantecCliRouter
 from hardware.santec_band import SantecBandClient
+from hardware.santec_boards import SantecBoardsClient
 from hardware.santec_firmware import SantecFirmwareClient
+from domain.extra_ports import PhysicalPortRouteResult, PhysicalPortRouteStatus
 from domain.switch_band import BandConnectionError, SwitchBandState
+from domain.switch_boards import (
+    BOARD_LAYOUT_UNAVAILABLE_MESSAGE,
+    MultiBoardCliUnsupportedError,
+    SwitchBoardInventory,
+    SwitchBoardLayoutResult,
+)
 from domain.switch_firmware import SwitchFirmwareInfo
 from domain.switch_metadata import SwitchMetadataResult
 from hardware.interfaces import LogicalChannelRouteResult
@@ -257,6 +265,7 @@ class SantecOpticalSwitch:
         cli_router=None,
         band_client=None,
         firmware_client=None,
+        boards_client=None,
     ):
         self.resource_manager = None
         self.instrument = None
@@ -279,6 +288,10 @@ class SantecOpticalSwitch:
         self._cli_router = cli_router
         self._band_client = band_client or SantecBandClient(trace_callback=self._trace)
         self._firmware_client = firmware_client or SantecFirmwareClient(trace_callback=self._trace)
+        self._boards_client = boards_client or SantecBoardsClient(trace_callback=self._trace)
+        # Board layout observed on the current verified connection only.
+        # Connect, verification and close discard it (boards are replaceable).
+        self._board_inventory: SwitchBoardInventory | None = None
         if trace_callback is not None:
             self._trace_callbacks.append(trace_callback)
 
@@ -780,6 +793,7 @@ class SantecOpticalSwitch:
 
     def connect(self) -> None:
         """Discover, identify, and validate one supported Santec USB switch."""
+        self._board_inventory = None
         self.resource_manager = pyvisa.ResourceManager()
         self._last_failure = None
         attempted_address = False
@@ -1056,6 +1070,7 @@ class SantecOpticalSwitch:
         """Refresh identity and configuration without routing or changing settings."""
         with self._routing_lock:
             self._require_connection()
+            self._board_inventory = None
             try:
                 identity = self.instrument.query("*IDN?").strip()
             except pyvisa.errors.VisaIOError as error:
@@ -1155,11 +1170,92 @@ class SantecOpticalSwitch:
             )
             return result
 
+    def _read_board_layout(self, address: str) -> SwitchBoardLayoutResult:
+        """Return this connection's ``boards`` layout, querying it at most once.
+
+        A failed query is not cached, so a later operation may retry it.
+        Callers hold the routing lock.
+        """
+        if self._board_inventory is not None:
+            return SwitchBoardLayoutResult(self._board_inventory)
+        try:
+            inventory = self._boards_client.query(address)
+        except (OSError, ValueError, RuntimeError) as error:
+            self._trace(
+                "switch_board_layout_read",
+                device_category="optical_switch",
+                network_address=address,
+                error_message=str(error)[:500],
+                status="error",
+            )
+            return SwitchBoardLayoutResult(error=str(error))
+        self._board_inventory = inventory
+        self._trace(
+            "switch_board_layout_read",
+            device_category="optical_switch",
+            network_address=address,
+            details="%d board(s): %s"
+            % (
+                len(inventory.boards),
+                ", ".join(
+                    "%s %s (%s)" % (board.address, board.board_type, board.board_serial)
+                    for board in inventory.boards
+                ),
+            ),
+            status="success",
+        )
+        return SwitchBoardLayoutResult(inventory)
+
+    def _raise_if_multi_board(self, address: str) -> None:
+        """Refuse unprefixed CLI band/fw commands on multi-board units.
+
+        On unit 19259 the unprefixed ``fw`` answered from different boards on
+        different runs, so its replies cannot be attributed. An unreadable
+        layout keeps today's read behavior for single-switch compatibility.
+        """
+        layout = self._read_board_layout(address)
+        if layout.is_multi_board:
+            raise MultiBoardCliUnsupportedError(layout.inventory)
+
+    def get_board_layout(self) -> SwitchBoardLayoutResult:
+        """Read the CLI board layout for a workflow check without raising.
+
+        Worker callers go through the connection manager, which closes the
+        switch on any raised error, so CLI failures are returned instead.
+        Actual USB/VISA failures while reading the IP still propagate.
+        """
+        with self._routing_lock:
+            self._require_connection()
+            if self.model != "OSX-150":
+                return SwitchBoardLayoutResult(
+                    error="CLI board queries are available only for OSX-150."
+                )
+            try:
+                address = self.get_ip_address()
+            except SwitchCommunicationError:
+                raise
+            except (OSError, ValueError, RuntimeError) as error:
+                return SwitchBoardLayoutResult(error=str(error))
+            return self._read_board_layout(address)
+
     def set_physical_port(self, physical_port: int, maximum_port: int = 64):
-        """Route one physical port through the isolated engineering CLI."""
+        """Route one physical port through the isolated engineering CLI.
+
+        The fixed ``b0 writereg mems.ch`` command is only correct on a
+        confirmed single-board unit. On multi-board units b0 is the
+        mechanical main selector, so the route is refused without sending it.
+        """
         with self._routing_lock:
             self._require_connection()
             network_address = self.get_ip_address()
+            layout = self._read_board_layout(network_address)
+            if not layout.confirmed_single_board:
+                return PhysicalPortRouteResult(
+                    physical_port=int(physical_port),
+                    status=PhysicalPortRouteStatus.FAILED,
+                    detail=layout.blocking_message(),
+                    network_address=network_address,
+                )
             router = self._cli_router
             if router is None:
                 router = SantecCliRouter(
@@ -1177,7 +1273,9 @@ class SantecOpticalSwitch:
             self._require_connection()
             if self.model != "OSX-150":
                 raise ValueError("CLI firmware queries are available only for OSX-150.")
-            return self._firmware_client.query(self.get_ip_address())
+            address = self.get_ip_address()
+            self._raise_if_multi_board(address)
+            return self._firmware_client.query(address)
 
     def get_connection_metadata(self) -> SwitchMetadataResult:
         """Read band and optional fw using one fresh IP for this operation only."""
@@ -1196,6 +1294,13 @@ class SantecOpticalSwitch:
                     firmware_error=error,
                 )
             band, band_error, firmware, firmware_error = None, None, None, None
+            layout = self._read_board_layout(address)
+            if layout.is_multi_board:
+                unsupported = MultiBoardCliUnsupportedError(layout.inventory)
+                return SwitchMetadataResult(
+                    band_error=BandConnectionError(address, str(unsupported)),
+                    firmware_error=unsupported,
+                )
             try:
                 band = self._band_client.detect(address)
             except (OSError, ValueError, RuntimeError) as error:
@@ -1215,6 +1320,7 @@ class SantecOpticalSwitch:
                 if self.model != "OSX-150":
                     raise ValueError("CLI band control is available only for OSX-150.")
                 address = self.get_ip_address()
+                self._raise_if_multi_board(address)
                 return self._band_client.detect(address)
             except (OSError, ValueError) as error:
                 raise BandConnectionError(address, str(error)) from error
@@ -1222,6 +1328,11 @@ class SantecOpticalSwitch:
     def change_band(self, target: str, value: int) -> SwitchBandState:
         with self._routing_lock:
             state = self.get_band_state()
+            # Writes need a confirmed single-board layout; an unreadable layout
+            # must not let an unprefixed writereg reach an unknown board.
+            layout = self._read_board_layout(state.address)
+            if not layout.confirmed_single_board:
+                raise BandConnectionError(state.address, layout.blocking_message())
             try:
                 return self._band_client.write(state.address, state, target, value)
             except (OSError, ValueError) as error:
@@ -1235,6 +1346,7 @@ class SantecOpticalSwitch:
 
     def close(self) -> None:
         """Release both the instrument session and VISA resource manager."""
+        self._board_inventory = None
         if self.instrument is not None:
             self.instrument.close()
             self.instrument = None
