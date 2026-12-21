@@ -359,6 +359,16 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\Templates\\OSX-150 Single Mode COC Template 1 (48max).xlsx',
    'DATA'),
+  ('Templates\\OSX-150 Single Mode COC Template 2 (45max) (1310only).xlsx',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\Templates\\OSX-150 Single Mode COC Template 2 (45max) '
+   '(1310only).xlsx',
+   'DATA'),
+  ('Templates\\OSX-150 Single Mode COC Template 2 (45max) (1550only).xlsx',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\Templates\\OSX-150 Single Mode COC Template 2 (45max) '
+   '(1550only).xlsx',
+   'DATA'),
   ('Templates\\OSX-150 Single Mode COC Template 2 (45max).xlsx',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\Templates\\OSX-150 Single Mode COC Template 2 (45max).xlsx',

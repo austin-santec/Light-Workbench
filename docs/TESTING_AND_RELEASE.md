@@ -329,12 +329,54 @@ Use `--keep-backup` only when an administrator intentionally wants to retain
 that integration backup.
 
 COC coverage must include whole-pair multi-run overrides, run/criteria/physical
-port compatibility, strict 2.5000 dB publication blocking, optimization
-confirmation, 45/48 base-template selection, row trimming, expansion beyond 48,
+port compatibility, model-specific strict publication limits, optimization
+confirmation, 45/48 base-template selection, row trimming, continuation pages,
 merged ranges, print area and pagination, source-template immutability, and
 preservation of source run readings. Verify expanded COCs in Excel and on the
 target printer before deployment; workbook round trips alone do not establish
 printed layout.
+
+For current-unit COC export, run `tests.test_coc_current_database`,
+`tests.test_coc_report_modes`, `tests.test_coc_export_dialog`, and
+`tests.test_database_connection`, alongside existing COC/main-window suites.
+Cover fresh reads from an older displayed run, newer failing retests, voids,
+assignment isolation, source changes during confirmation/output selection,
+read failures, and restoration of read isolation without commits. Check Both
+(default), 1310-only, and 1550-only against their actual templates; unsupported
+model/mode choices must remain unavailable. Single scope never changes the
+acquired pair or main-table status.
+COC regression coverage must also combine an older full pass and newer partial
+retests with different saved failure/warning limits. All measured channels must
+remain present; the newest failing reading must block publication rather than
+falling back. Assert that the selected context's criteria are applied uniformly
+and its failure limit appears in the preview, failure messages, export
+provenance, and every printed continuation header. Hardware identity, band,
+assignment, and replacement verification exclusions still apply.
+Administrator override coverage must verify controls hidden for normal users,
+authorization at preparation/final export (including revocation during output
+selection), finite positive input, preview updates, scope changes, and reset
+on reopening. Verify unchanged source criteria, accurate printed/exported
+limits, original/effective criteria and operator/UTC audit attribution. The
+override must not suppress missing/invalid readings or replace newer failures
+with older passes; it must not inherit replacement-analysis numeric bounds.
+
+Workbook checks include 36, 45, 46, 48, 49, and 288 channels in all three
+OSX-150 SM report scopes, repeated headers/logos, row styles/merges, exactly one
+row per channel, scope filenames/provenance, and unchanged source templates.
+The two single templates must be present in the packaged Templates directory.
+Excel PDF rendering of synthetic 288-channel reports in all three scopes on
+2026-12-18 produced seven pages each; representative first, continuation, and
+last pages were visually inspected. This does not qualify a physical printer
+or a live SQL Server deployment: those manual checks remain required. See the
+dated COC handoff for the exact automated results and remaining validation.
+Normal Excel opening without recovery is a separate required check: PDF
+rendering and openpyxl parsing alone do not establish package acceptance.
+Use realistic full per-channel provenance, not only a small source-run list.
+Verify a short document description, hidden lossless provenance JSON, and
+30,000-character chunks for records exceeding one cell. Excel round-trip
+copies must retain all measurement IDs and criteria, have no repair-load flag,
+and keep the report's expected page count. The 2026-12-18 repair follow-up
+verified these checks in all three 288-channel scopes using 19259's saved data.
 
 Run-purpose coverage must verify the Production default, production-report
 filtering, terminal completion policy, purpose display for loaded runs,
@@ -506,9 +548,89 @@ packaged migrations fail verification; the verifier never repairs a release.
 The verifier also rejects application-local Visual C++ runtime DLLs that could
 override the supported system x86 redistributable.
 
-`package_release.ps1` repeats that verification, reads the version from
-`config\app_info.py`, and creates `releases\LightWorkbench-v<version>.zip`. It does
-not build the executable; run the build script first.
+`build_windows.ps1` also copies the standalone updater and launcher into the
+distribution and invokes `tools/release_metadata.py` to write `release-build.json`.
+This inventory includes every payload file's size/hash, version, unique build ID,
+build timestamp, source revision and required schema version. The Git revision
+identifies the checkout's HEAD, not proof that its worktree was clean. The unique
+build ID distinguishes builds with the same application version. Release
+verification rejects modified, added, missing or linked payload files; a version
+change in source requires rebuilding rather than relabeling an old executable.
+
+`package_release.ps1` repeats verification and creates:
+
+- `releases\LightWorkbench-v<version>.zip` (application payload).
+- `releases\LightWorkbench-release.json` (matching archive size/hash and build ID).
+- `releases\LightWorkbench-Installer.zip` (standalone bootstrap, no Python/Qt).
+
+It does not build the executable; build first, then manually smoke-test it.
+Use `-Force` to replace existing local artifacts, including another build with
+the same version. `-DatabaseNotice '...'` adds an operator-facing deployment
+notice; it never executes SQL. `package_updater.ps1 -Force` creates just the
+portable bootstrap from source without building the application. Application
+packaging uses the updater files from the verified distribution.
+
+### Managed updater publication and installation
+
+Build/package from the repository with:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build_windows.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\package_release.ps1 -Force
+```
+
+Publisher only: copy the versioned application ZIP into the release share as
+`LightWorkbench.zip`. Complete that copy under a temporary name, then replace
+the published ZIP and publish its matching `LightWorkbench-release.json` last.
+Do not edit the sidecar to describe a different archive. Supply the installer
+ZIP to new stations as well. A client seeing an inconsistent publication fails
+verification and retains its application; it can retry after publication finishes.
+The default share is `V:\Austin's Work\Light Workbench\database version`;
+clients can enter a UNC path instead. No publishing/network write is performed
+by the build, packaging, or station updater commands.
+
+Users extract the installer locally and double-click
+`Install or Update Light Workbench.cmd`; do not run inside a ZIP. See
+README_INSTALL for the operator procedure. Windows PowerShell 5.1/Windows Forms
+are used; Python is not required on stations. Scripts run without requesting
+elevation; organization-enforced script restrictions still apply. Prerequisite
+installation and database migrations remain separate administrator tasks.
+
+The per-user root `%LOCALAPPDATA%\Programs\LightWorkbench` is claimed only if
+empty/new or already marked as owned. The updater owns Application, Previous,
+Updater, its journal and GUID staging folders, and the two explicitly named
+desktop shortcuts. Every deletion is restricted to owned slots with canonical
+path/reparse-point guards. Old manual installations, arbitrary desktop links,
+the existing `%LOCALAPPDATA%\LightWorkbench` settings/log tree, QSettings and
+exports remain outside its ownership. Updater settings/logs live in Updater.
+The stable updater engine is installed create-only and is not self-updated by
+payload replacement; deploy future engine upgrades separately from a current
+bootstrap after closing the updater, preserving its settings/logs.
+
+One named mutex serializes updates for the installation. Checks run in a
+background PowerShell runspace, never the Forms UI thread. Active applications
+must close normally; the updater never terminates processes. It verifies a
+local ZIP copy's size/hash and unchanged publication, rejects unsafe/duplicate/
+linked archive entries, verifies all payload hashes and required layout, then
+switches complete folders on the same volume with a recovery journal. Shortcuts
+are backed up before activation. Startup recovers interrupted switches before
+network access; failed recovery retains evidence rather than guessing. The
+previous application is retained, but neither binary fallback nor startup alone
+qualifies database compatibility or a hardware workflow. Hashes provide package
+integrity/consistency; the release share remains the publisher trust boundary.
+
+Automated checks: `python -B -m unittest tests.test_release_metadata
+tests.test_windows_updater`. The latter runs actual Windows PowerShell ZIP,
+filesystem, COM shortcut, background runspace, package-script and lock scenarios
+inside temporary folders (including spaces/apostrophes), with synthetic payloads
+that are never executed and fake running-process checks. It is skipped outside
+Windows. No real share, user desktop, SQL or hardware is contacted.
+
+Manual qualification remains required: bootstrap dialog/layout and progress on
+a target workstation, actual share access, real application close/launch,
+prerequisite messages, copy interruption and restart/recovery, station settings/
+logs retention and successful use of the installed packaged application. Neither
+fake payloads nor a prepared installer ZIP establish deployment acceptance.
 
 `smoke_test_release.ps1` is an optional Windows GUI startup check. It verifies
 the distribution, starts the packaged executable without connecting to

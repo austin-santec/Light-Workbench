@@ -147,6 +147,9 @@ class CocWorkflow:
         supplemental_run: CocSourceRun | None = None,
         completed_replacements=(),
         designated_spares=(),
+        report_wavelengths_nm=None,
+        fail_limit_override_db: float | None = None,
+        admin_authorized: bool = False,
     ) -> CocPreparationResult:
         """Prepare one validated COC result from compatible run history."""
         return prepare_coc(
@@ -157,6 +160,9 @@ class CocWorkflow:
             supplemental_run=supplemental_run,
             completed_replacements=completed_replacements,
             designated_spares=designated_spares,
+            report_wavelengths_nm=report_wavelengths_nm,
+            fail_limit_override_db=fail_limit_override_db,
+            admin_authorized=admin_authorized,
         )
 
 

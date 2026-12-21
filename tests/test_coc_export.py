@@ -322,9 +322,10 @@ class CocExportTests(unittest.TestCase):
                 self.assertEqual(sheet[f"D{last_row}"].style_id, measurement_style)
                 self.assertEqual(sheet.row_dimensions[last_row].height, 11.25)
                 self.assertEqual(sheet.print_area, f"'OSX Template'!$B$1:$H${last_row}")
-                self.assertEqual(sheet.print_title_rows, "$63:$66")
-                self.assertEqual(sheet.page_setup.fitToWidth, 1)
-                self.assertEqual(sheet.page_setup.fitToHeight, 0)
+                self.assertIsNone(sheet.print_title_rows)
+                self.assertEqual([item.id for item in sheet.row_breaks.brk], [55])
+                self.assertFalse(sheet.sheet_properties.pageSetUpPr.fitToPage)
+                self.assertGreater(sheet.page_setup.scale, 0)
                 merged = {str(item) for item in sheet.merged_cells.ranges}
                 self.assertIn(f"F67:F{last_row}", merged)
                 self.assertIn(f"G67:G{last_row}", merged)

@@ -761,6 +761,29 @@ the complete unfiltered current projection. Reading History alone uses every
 accepted attempt. Database-origin COC inputs carry a stable run identifier
 rather than inventing a local source-file path.
 
+Explicit Write COC has a separate fresh-read boundary in
+`application/coc_database.py`: all unit runs are queried without the displayed
+run's cutoff, and the latest eligible run in the active assignment supplies
+metadata. Each source retains its actual switch/assignment identity, so existing
+compatibility rules exclude prior installations. The source snapshot includes
+accepted history, run eligibility, criteria, current replacements, and spares.
+It uses one rollback-only `coc_read_session` at SERIALIZABLE isolation; cursors
+and locks are released before operator dialogs or workbook creation, and
+isolation is restored before connection cleanup. This requires no migration.
+Reads run outside the GUI thread. Confirmation and final export reacquire the
+snapshot and compare fingerprints; changes require review, failures cannot use
+cached readings. The loaded historical table is not replaced. Workbook JSON
+provenance in the hidden `COC Provenance` worksheet records the report scope,
+check time, and source IDs. The document description only points to this sheet;
+large audit records must not be stored in that property. Export does not
+modify accepted measurement rows or hardware routing.
+Historical numeric criteria changes are not a COC source-exclusion condition.
+COC preparation selects the latest measurements across otherwise compatible
+runs, then applies the latest eligible context run's saved criteria uniformly.
+The report records that context/criteria and prints the applied limit; no SQL
+criteria snapshots or measurement values are changed. Replacement-analysis
+snapshot compatibility and staleness rules are separate and unchanged.
+
 For replacement decisions, `domain/effective_replacement_analysis.py` builds
 an assignment-scoped projection across compatible runs no later than the
 selected context run. It selects one newest whole wavelength pair per logical

@@ -94,6 +94,53 @@ installation.
 2. INSTALL THE APPLICATION
 --------------------------
 
+Recommended managed installation (Windows PowerShell 5.1; no Python required):
+
+  1. Extract LightWorkbench-Installer.zip completely to a local folder.
+  2. Double-click Install or Update Light Workbench.cmd.
+  3. Check the release folder shown in the window. The default is:
+       V:\Austin's Work\Light Workbench\database version
+     A UNC path can also be entered if V: is not mapped on this PC.
+  4. Review the installed/available build and any database notice. Close every
+     Light Workbench window normally, then select Install update and confirm.
+  5. Select Open Light Workbench after installation finishes.
+
+The managed installation is:
+  %LOCALAPPDATA%\Programs\LightWorkbench\Application\LightWorkbench.exe
+
+Two desktop shortcuts are created: Light Workbench and Update Light Workbench.
+Use Update Light Workbench for future releases. If already current, Repair
+shortcuts repairs these two shortcuts. An installation only uses these exact
+shortcut names; differently named old shortcuts are left for manual cleanup.
+
+The updater copies and verifies the server ZIP locally, checks its file
+inventory, stages a complete installation, and retains one Previous folder.
+It never force-stops a test or application. If installation fails during the
+folder switch it attempts to restore the application and shortcut backups;
+an interrupted transaction is recovered the next time the updater checks.
+Recovery is attempted before accessing the share. If recovery cannot safely
+identify the files, it retains them and reports the problem rather than guessing.
+
+Station database.ini, limit/timing profiles, QSettings, local logs, exported
+COCs, and old manually extracted application folders/ZIPs are not removed.
+The updater does not install VISA/ODBC/Visual C++ prerequisites or run SQL
+migrations. Database notices show the required schema; an administrator must
+perform migrations separately. Retaining an older executable does not undo a
+database migration or establish compatibility with the updated database.
+
+The server must contain a matching LightWorkbench.zip and
+LightWorkbench-release.json created by the release tools. The updater only
+reads this folder. Missing/inconsistent releases are reported without replacing
+the application. Updater source settings and its local log are kept under:
+  %LOCALAPPDATA%\Programs\LightWorkbench\Updater\
+
+The updater engine is installed separately from the application payload and
+is not automatically replaced while it runs. An engine upgrade is a separate
+deployment of the bootstrap scripts after closing the updater; preserve its
+settings.json and updater.log. Ordinary application updates use the shortcut.
+
+Manual ZIP installation remains available:
+
   1. Extract the ZIP to a permanent location, for example:
 
        C:\Light Workbench\
@@ -277,21 +324,40 @@ from another numbered run for the same unit. Choose No comparison to hide those
 columns again. Comparison data is display-only and does not change analysis or
 saved run files.
 
-Write COC... derives the front-panel channel count from the selected context
-run's part number and automatically evaluates all compatible persisted run
-history. It requires every front-panel channel and applies the
-selected model's fail limit: OSX-100 uses 0.8000 dB, while OSX-150 uses
-2.5000 dB. Retest readings replace complete wavelength pairs according to
+For database data, Write COC... reads all unit runs fresh, even if an older run
+is displayed. The latest eligible run in the current hardware assignment
+provides report identity and part number; the historical table stays unchanged.
+The front-panel count comes from that part number. All compatible persisted
+run history is evaluated. It requires every front-panel channel and applies the
+report context's saved fail limit (defaults: OSX-100 0.8000 dB; OSX-150
+2.5000 dB). Different historical limits do not exclude saved readings. The
+latest eligible database context supplies one criteria snapshot for the whole
+report; its limit appears in the preview and on every exported page.
+Retest readings replace complete wavelength pairs according to
 persisted recency, and changed physical ports must match the
 unit's recorded replacements. A passing result above 2.2500 dB produces an
 optimization warning only when a measured replacement candidate is available.
 
-The 45-channel template is selected for counts 1-45 and the 48-channel template
-for counts 46-48. The model/mode selects the template family: OSX-100 has SM
-and MM templates, while OSX-150 has SM templates only. Unused rows are removed
-from the exported workbook. Excel does not need to be installed. COC files use
+Prepare COC defaults to Both wavelengths. OSX-150 SM also offers 1310 nm only
+and 1550 nm only; these validate/print the requested wavelength from each
+channel's newest saved pair. They do not change acquisition or the table status.
+Confirm the identity, scope, source runs, and validation summary before writing.
+In Admin Mode, Prepare COC also offers Override COC failure limit (admin).
+Enable it and enter a positive dB limit for this export only. It resets for
+the next export; saved run/profile criteria remain unchanged. The preview,
+validation and printed headers agree, and the hidden provenance records the
+original/custom limits, operator and UTC time. Normal users do not see it.
+If source data changes during confirmation or folder selection, review again
+through Write COC...; a database read failure cannot use old cached data.
+
+The model/mode selects the template family: OSX-100 has SM and MM templates,
+while OSX-150 has SM templates only. Reports use up to 45 channels per page
+with repeated headers and logos; 288 channels require seven pages. Both uses
+the matching 45/48 base template; single reports use their own 45-channel base.
+Unused rows are removed from the exported workbook. Excel does not need to be installed. COC files use
 the name format
-COC <OSX-100 or OSX-150> <Main Board serial>_YYMMDD-HHMMSS.xlsx. For automatic part-number
+COC <OSX-100 or OSX-150> <Main Board serial>_YYMMDD-HHMMSS.xlsx.
+Single reports add _1310only or _1550only after the serial. For automatic part-number
 lookup, the computer must have access to:
 
   U:\Product Log\Units-COCs-Param Files\OSX-150

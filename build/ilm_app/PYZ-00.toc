@@ -38,6 +38,10 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\application\\admin_session.py',
    'PYMODULE'),
+  ('application.coc_database',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\application\\coc_database.py',
+   'PYMODULE'),
   ('application.coc_workflow',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\application\\coc_workflow.py',
@@ -369,6 +373,10 @@
   ('domain.coc_preparation',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\domain\\coc_preparation.py',
+   'PYMODULE'),
+  ('domain.coc_report',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\domain\\coc_report.py',
    'PYMODULE'),
   ('domain.comparison',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
@@ -1653,6 +1661,10 @@
   ('ui.coc_export_dialog',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\ui\\coc_export_dialog.py',
+   'PYMODULE'),
+  ('ui.coc_snapshot_loader',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\ui\\coc_snapshot_loader.py',
    'PYMODULE'),
   ('ui.collapsible_group_box',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '

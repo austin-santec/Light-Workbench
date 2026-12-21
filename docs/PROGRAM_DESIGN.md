@@ -297,7 +297,7 @@ expose a manual count override.
 
 `domain/coc_preparation.py` owns the report-publication boundary. It projects
 all compatible persisted runs into one effective measurement set, selecting
-the newest valid reading for each logical channel by written UTC time, attempt
+the newest saved reading for each logical channel by written UTC time, attempt
 number, and measurement ID. Legacy file records use deterministic run/attempt
 order when timestamps are unavailable. The projection preserves whole
 two-wavelength samples and provenance, validates physical-port changes against
@@ -307,8 +307,31 @@ recommendations when the selected profile enables them. It validates the
 approved COC combinations: OSX-100 SM (1310/1550), OSX-100 MM (850/1300),
 and OSX-150 SM (1310/1550). OSX-150 MM remains unsupported. It has no Qt,
 filesystem, workbook, or hardware dependency.
-For a count above 48, the matching 48-channel COC template is extended in the
-generated workbook; the source template remains unchanged.
+OSX-150 SM also supports explicit 1310-only and 1550-only reports. These select
+the newest whole saved pair before validating the requested wavelength; the
+acquisition workflow and default two-wavelength status are unchanged. Generated
+workbooks repeat headers, logos, and formatting on 45-channel pages (288
+channels require seven pages), without editing the source templates.
+Historical numeric criteria differences do not exclude raw COC measurements.
+The newest readings are assessed uniformly against the report context's saved
+criteria; database exports use the latest eligible context. The preview names
+this context and failure boundary, and output-copy limit headers and provenance
+match it. Source criteria remain immutable. Identity, assignment, band,
+model/mode, mapping and post-replacement verification checks remain enforced.
+Prepare COC exposes a session-only failure-limit override only in Admin Mode.
+The dialog defaults to the saved limit with override unchecked. Application
+and domain preparation enforce admin authorization and finite positive input;
+the controller checks authorization again at the final export boundary. A copy
+of the report criteria carries the override, preserving source runs and global
+configuration. Preview, validation, workbook headers and provenance use the
+same value. The audit includes source/effective criteria and original/override
+limits, operator and UTC timestamp. This export-only path omits replacement
+optimization recommendations and preserves all other COC qualification checks.
+Large export provenance is stored as lossless, chunked JSON in a hidden
+`COC Provenance` worksheet, with a short document-description pointer. It must
+not be placed in full in document properties, where Excel may require recovery
+and truncate it. This audit sheet does not add report pages. Verify normal
+Excel loading without recovery as well as workbook/PDF round trips.
 COC preparation is operator-initiated only: the main window's explicit
 Write COC... button and File-menu action call the validated workflow. Run
 completion, manual stop, failure, and worker cleanup do not offer or prepare a
@@ -326,10 +349,18 @@ COC workflow.
 
 `application/coc_workflow.py` loads candidate runs through repository
 interfaces and hydrates JSON-only physical-port and criteria details. The
-`ui/coc_export_dialog.py` dialog selects only a context run and presents the
-automatically calculated all-history projection; it does not expose a manual
-supplemental-run picker. Neither layer edits source measurements or creates a
-synthetic combined run.
+`ui/coc_export_dialog.py` dialog presents the projection and report-wavelength
+selection without a manual supplemental-run picker. For database data,
+`application/coc_database.py` reads all unit runs fresh in a bounded serializable
+read session, chooses the latest eligible run in the current assignment as
+metadata context, and retains each source's actual hardware identity. It does
+not inherit the displayed historical run's cutoff or cached projection.
+`ui/coc_snapshot_loader.py` runs those reads off the GUI thread in a bounded
+modal progress dialog. Confirmation and final export recheck a stable source
+fingerprint; changes require review, and read failures block export. The
+historical table remains unchanged. Legacy file review retains its context
+selector and existing file-backed source behavior. Neither layer edits source
+measurements or creates a synthetic combined run.
 
 `infrastructure/run_repository.py` is the legacy-file boundary for CSV/JSON
 run loading, explicit file persistence, and numbered-run lookup. New hardware
@@ -695,6 +726,27 @@ interfaces so domain reporting does not execute SQL or parse file layouts.
   (displayed as Voided). Its rows and analysis history remain visible, but it
   cannot contribute to later effective calculations.
 - Existing run formats should remain readable when storage changes.
+
+## Managed Windows deployment
+
+`tools/updater/` owns the standalone PowerShell/Windows Forms installer and
+updater, outside the Qt application. Its UI runs checking/copying/extraction in
+an independent PowerShell runspace, publishes progress, and waits for completion
+before closing. It never connects to hardware or SQL Server. The managed per-user
+root is `%LOCALAPPDATA%\Programs\LightWorkbench`, with Application, Previous and
+an independently installed Updater. Settings/logs at the existing application
+locations remain outside deployment ownership. Source/release metadata describes
+package compatibility, not tested database availability or operator acceptance.
+
+`build_windows.ps1` copies bootstrap tooling and writes an exact file inventory
+with a unique build identity through `tools/release_metadata.py`. Verification
+rejects changed payloads. `package_release.ps1` emits the application ZIP, matching
+release sidecar and portable installer ZIP; `package_updater.ps1` can produce
+the bootstrap alone. The updater validates a local copy before replacing the
+whole Application folder, journals the folder switch and snapshots the two
+managed shortcuts for recovery. One previous application is retained. No database
+migrations or prerequisite installers run automatically. See TESTING_AND_RELEASE
+and README_INSTALL for publishing and qualification, including engine upgrades.
 
 ## Refactoring strategy
 

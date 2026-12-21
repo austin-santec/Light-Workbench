@@ -316,6 +316,12 @@ class DatabasePrimaryRunWorkflow:
     def refresh(self, run_id: int) -> DatabaseRunContext:
         return self.load_run(run_id, load_source="refresh")
 
+    def load_coc_snapshot(self, unit_id: int):
+        """Read current unit COC sources without publishing another loaded run."""
+        from application.coc_database import load_database_coc_snapshot
+
+        return load_database_coc_snapshot(self, unit_id)
+
     def list_for_unit(self, unit_id: int) -> tuple[DatabaseRunContext, ...]:
         with self._read_session():
             self._require_ready()

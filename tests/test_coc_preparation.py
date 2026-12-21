@@ -41,6 +41,48 @@ def source(run_number, measurements, criteria=None, **metadata):
 
 
 class CocPreparationTests(unittest.TestCase):
+    def test_admin_limit_override_is_export_only(self):
+        base = source(1, [MeasurementRecord(1, 2.8, 2.9, 1)])
+        self.assertFalse(prepare_coc(base, 1).eligible)
+        result = prepare_coc(base, 1, fail_limit_override_db=3.25, admin_authorized=True)
+        self.assertTrue(result.eligible)
+        self.assertEqual(result.fail_limit_db, 3.25)
+        self.assertEqual(result.original_fail_limit_db, 2.5)
+        self.assertEqual(result.fail_limit_override_db, 3.25)
+        self.assertEqual(base.criteria["fail_above_db"], 2.5)
+        self.assertFalse(prepare_coc(base, 1).eligible)
+
+    def test_non_admin_cannot_override_coc_limit(self):
+        with self.assertRaises(PermissionError):
+            prepare_coc(source(1, []), 1, fail_limit_override_db=3.25)
+
+    def test_admin_limit_must_be_finite_and_positive(self):
+        for value in (0, -1, float("nan"), float("inf"), "invalid"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                prepare_coc(source(1, []), 1, fail_limit_override_db=value, admin_authorized=True)
+
+    def test_admin_limit_is_not_constrained_by_replacement_analysis_limits(self):
+        base = source(1, [MeasurementRecord(1, .4, .4, 1)])
+        for value in (.5, 3.25, 101.0):
+            with self.subTest(value=value):
+                result = prepare_coc(base, 1, fail_limit_override_db=value, admin_authorized=True)
+                self.assertTrue(result.eligible)
+                self.assertEqual(result.fail_limit_db, value)
+                self.assertEqual(result.optimization_recommendations, ())
+
+    def test_admin_limit_preserves_missing_invalid_and_newest_failure_checks(self):
+        base = source(1, [MeasurementRecord(1, .7, .8, 1)])
+        newer = source(2, [MeasurementRecord(1, 3.5, .8, 1)])
+        result = prepare_coc(newer, 2, source_runs=(base,),
+                             fail_limit_override_db=3.25, admin_authorized=True)
+        self.assertFalse(result.eligible)
+        self.assertEqual(result.missing_channels, (2,))
+        self.assertEqual(result.failures[0].source_run_number, 2)
+        invalid = prepare_coc(source(1, [MeasurementRecord(1, -.2, .8, 1)]), 1,
+                              fail_limit_override_db=3.25, admin_authorized=True)
+        self.assertFalse(invalid.eligible)
+        self.assertTrue(invalid.invalid_readings)
+
     def test_channel_49_is_required_and_can_pass_or_block_coc(self):
         readings = [MeasurementRecord(channel, 1.0, 1.1, channel) for channel in range(1, 50)]
         base = source(1, readings, **{"Part number": "OSX-150-1A-049-09-FA-00B-2H"})
@@ -350,7 +392,7 @@ class CocPreparationTests(unittest.TestCase):
             any(item.code == "incompatible_switch_serial" for item in result.validation_issues)
         )
 
-    def test_incompatible_unit_part_band_and_criteria_are_reported(self):
+    def test_incompatible_unit_part_and_band_are_reported(self):
         supplemental = source(
             2,
             [MeasurementRecord(1, 0.9, 1.0, 1)],
@@ -372,7 +414,35 @@ class CocPreparationTests(unittest.TestCase):
         self.assertIn("incompatible_main_board_serial", codes)
         self.assertIn("incompatible_part_number", codes)
         self.assertIn("incompatible_operating_band", codes)
-        self.assertIn("incompatible_criteria", codes)
+        self.assertNotIn("incompatible_criteria", codes)
+
+    def test_changed_limits_keep_full_coverage_and_use_report_context_criteria(self):
+        full = source(4, [MeasurementRecord(1, .7, .8, 1), MeasurementRecord(2, 2.7, 2.8, 2)])
+        current = source(9, [MeasurementRecord(1, .6, .7, 1)], criteria={
+            **CRITERIA, "fail_above_db": 3.0, "warning_above_db": 2.5,
+            "too_good_below_db": .2, "revision": "2",
+        })
+        result = prepare_coc(current, 2, source_runs=(full,))
+        self.assertTrue(result.eligible)
+        self.assertEqual(result.missing_channels, ())
+        self.assertEqual(result.excluded_runs, ())
+        self.assertEqual(result.fail_limit_db, 3.0)
+        self.assertEqual(result.source_run_numbers, (4, 9))
+
+    def test_changed_limits_never_hide_a_newer_failing_measurement(self):
+        older = source(1, [MeasurementRecord(1, .7, .8, 1)])
+        current = source(2, [MeasurementRecord(1, 3.1, .8, 1)], criteria={
+            **CRITERIA, "fail_above_db": 3.0, "warning_above_db": 2.5,
+        })
+        result = prepare_coc(current, 1, source_runs=(older,))
+        self.assertFalse(result.eligible)
+        self.assertEqual(result.missing_channels, ())
+        self.assertEqual(result.failures[0].source_run_number, 2)
+        # A newer retest with different numeric limits must not be excluded
+        # even when an older report context is used by the status workflow.
+        older_context = prepare_coc(older, 1, source_runs=(current,))
+        self.assertFalse(older_context.eligible)
+        self.assertEqual(older_context.failures[0].source_run_number, 2)
 
     def test_osx100_model_is_supported_with_its_own_fail_limit(self):
         result = prepare_coc(

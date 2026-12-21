@@ -104,7 +104,9 @@ packages.
   physical-capacity authority.
 - Multi-run COC merging and publication rules: `domain/coc_preparation.py`;
   repository coordination: `application/coc_workflow.py`; operator selection:
-  `ui/coc_export_dialog.py`; workbook mechanics: `infrastructure/coc_export.py`.
+  `ui/coc_export_dialog.py`; report scopes: `domain/coc_report.py`; fresh SQL
+  snapshots: `application/coc_database.py`; background read presentation:
+  `ui/coc_snapshot_loader.py`; workbook mechanics: `infrastructure/coc_export.py`.
 - Model-specific insertion-loss criteria: `domain/limit_profiles.py`.
 - Assignment-wide effective measurement selection, replacement verification,
   iterative result classification, and source fingerprints:
@@ -147,3 +149,10 @@ packages.
   `tools/release_resources.py` and packages it under
   `_internal/infrastructure/database/sql_migrations/`. Release verification
   requires the packaged filenames and SHA-256 hashes to match source.
+- Standalone per-user installer/updater: `tools/updater/Updater.Core.ps1`
+  (verification, staging, transaction/recovery and shortcuts) and
+  `tools/updater/Update-LightWorkbench.ps1` (Windows Forms and background runspace).
+  Root `Install or Update Light Workbench.cmd` launches it. `package_updater.ps1`
+  creates the bootstrap ZIP; `tools/release_metadata.py` creates/verifies built
+  file inventories and publication metadata. These are deployment tools, not
+  application runtime or database migration modules.

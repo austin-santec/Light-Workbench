@@ -65,6 +65,11 @@ Source inspection confirms implementation; it does not establish runtime accepta
   eligible whole wavelength pair wins, including newer failures. Purpose alone
   does not block technical analysis/COC. COC supports OSX-100 SM/MM and OSX-150
   SM, with all front-panel channels required; OSX-150 MM COC remains unsupported.
+  Explicit database Write COC now reads all unit runs fresh using the current
+  assignment's latest eligible metadata context, independently of the displayed
+  run. OSX-150 SM offers Both (default), 1310-only, and 1550-only reports;
+  45-channel continuation pages support 288 channels in seven pages. See the
+  2026-12-18 implementation record for verification and deployment limits.
   See [effective analysis](domain/effective_replacement_analysis.py),
   [COC preparation](domain/coc_preparation.py), and DATA_ARCHITECTURE.
 - **Other implemented surfaces:** database reports, purpose/station capture,
@@ -195,6 +200,265 @@ observations. [TESTING_AND_RELEASE](docs/TESTING_AND_RELEASE.md) owns procedures
 | Operator presentation | Clear Workspace retaining hardware/reference, light/dark dialogs, and layouts on target monitors/DPI. Follow the applicable workflow checks rather than treating source/UI test inspection as operator acceptance. |
 
 ## Recent Implementation Records
+
+### 2026-12-18 — Administrator-only COC failure-limit override (uncommitted against `d954c76`)
+
+- **Approval/status:** user requested a configurable failure limit available
+  only when exporting as an administrator. **Implemented / Automated Verified /
+  Manual Verification Pending**, branch `connection-cleanup`, app 1.36.0.
+- **Workflow:** Prepare COC shows `Override COC failure limit (admin)` and a
+  numeric text field only in Admin Mode. Override starts unchecked at the
+  context's saved limit, accepts finite positive dB values, refreshes validation
+  immediately, follows wavelength-scope changes, and resets on reopening.
+  Application/domain authorization is required and checked again just before
+  file export, including after destination selection. Revoked authorization
+  prevents file creation.
+- **Boundaries/audit:** a copied report-context criteria snapshot applies the
+  override; source criteria, global profiles, readings and normal status remain
+  unchanged. Newest-reading precedence, missing/invalid input checks, model/
+  assignment/band/mapping checks and replacement verification remain enforced.
+  Custom-limit exports omit replacement-optimization advice so its separate
+  numeric constraints do not restrict this export option. Preview, failure
+  messages and all printed limit headers agree. Hidden provenance records
+  original/export limits, source/effective criteria, session operator and UTC
+  time; support-log details identify the override.
+- **Files:** `domain/coc_preparation.py`, `application/coc_workflow.py`,
+  `ui/coc_export_dialog.py`, `ilm_app.py`, their COC preparation/dialog/current-
+  database tests, data/design/testing docs, IL Instructions and install notes.
+  No schema/configuration-format migration is needed.
+- **Evidence:** Python 3.11 x86/offscreen Qt:
+  `python -B -m unittest discover -s tests` — **1,091 tests, zero failures/
+  errors, 13 SQL integration skips** (`LWB_TEST_SQL_CONNECTION_STRING` unset).
+  Focused preparation/dialog/current-database suite passed 57 tests before the
+  final numeric-range regression was added; the full run includes it.
+  Coverage includes hidden/rejected non-admin controls, authorization revocation,
+  invalid numbers, reset/scope changes, source immutability, provenance and
+  newer failure/missing/invalid-reading safeguards. A synthetic 288-channel
+  workbook round trip verified `< 3.25 dB` on all seven page headers, complete
+  channel numbering, six breaks and original/custom audit limits. Seven Python
+  files compiled in memory, operator-guide HTML is balanced, and diff checking
+  passed (only the existing unrelated PowerShell line-ending warning).
+- **Pending:** rebuild/reopen and manually exercise the admin/non-admin dialog
+  in the installed application and normal target Excel/printer workflow. No
+  hardware/SQL operations, application build, commit or publication occurred.
+  Existing unrelated updater, generated build/dist and other edits preserved.
+
+### 2026-12-18 — Excel recovery on large COC provenance (uncommitted against `d954c76`)
+
+- **Approval/cause:** user reported Excel's content-recovery prompt for
+  `COC OSX-150 19259_1310only_261218-133707.xlsx`. Read-only inspection found
+  25,445 characters of per-channel JSON in the document description; the
+  user's recovered/saved copy retained only 2,082 truncated characters there.
+  Earlier small-provenance/PDF checks did not qualify normal Excel loading
+  with the real full audit record. The exact failing export was preserved.
+- **Implemented:** `infrastructure/coc_export.py` now writes full provenance
+  to a hidden `COC Provenance` worksheet, keeping the document description a
+  short pointer. Version-1 JSON preserves the complete audit record and source
+  template description. Column B from row 4 holds ordered ASCII chunks of at
+  most 30,000 characters, explicitly stored as text. No measurement source
+  IDs are discarded, and the hidden sheet does not add report pages. Existing
+  template sheets are preserved; name collisions use openpyxl's unique naming.
+- **Automated Verified:** `python -B -m unittest discover -s tests` —
+  **1,081 tests, zero failures/errors, 13 SQL integration skips** (123.163 s,
+  Python 3.11 x86/offscreen Qt). `tests/test_coc_report_modes.py` now checks
+  hidden lossless provenance in every existing scope/boundary case plus a
+  realistic 288-channel record with long Unicode notes requiring multiple
+  cells. Two changed Python files compile in memory, guide HTML is balanced,
+  and `git diff --check` passes. Both supplied single-template hashes remain
+  unchanged. Optional formatting/type tools are not installed.
+- **Manually Verified, limited scope:** hidden Excel COM opened the exact
+  failing user export read-only with normal loading and reproduced failure.
+  Fresh direct-export copies using its real 288-channel measurement IDs and
+  full provenance then opened normally in Both/1310-only/1550-only modes;
+  hidden-sheet visibility was confirmed. Excel saved only temporary round-trip
+  copies. Reopened copies retained identical complete JSON for all 288 channels
+  and had no repair-load flag; each report-only PDF contains seven pages.
+  Macros/events were disabled, source templates and user exports were never
+  saved. Investigation included temporary package-part variants; conclusions
+  rely on the exact failing file and fresh full-export/Excel round trips, not
+  successful XML parsing or a nonexistent Excel RepairMode property.
+- **Artifacts:** `%TEMP%/lwb-coc-repair-7ruw_cce/` contains fresh validated
+  exports `COC OSX-150 19259_1310only_261218-134907.xlsx`,
+  `COC OSX-150 19259_1550only_261218-134908.xlsx`, and
+  `COC OSX-150 19259_261218-134909.xlsx`, their Excel round-trip copies/PDFs,
+  and disposable diagnostic variants. Test log:
+  `%TEMP%/lwb-coc-excel-repair-tests.txt`.
+- **Docs/remaining:** data/database/design/testing docs and IL Instructions
+  describe the new audit storage and normal-open validation. Rebuild/reopen
+  before exporting from the installed application; packaged-station and
+  physical-printer checks remain pending. No database access/migration/write,
+  hardware commands, application build, commit or publication occurred here.
+  Existing unrelated source/updater/build/dist work was preserved.
+
+### 2026-12-18 — Correct COC coverage across historical limit changes (uncommitted against `d954c76`)
+
+- **Approval/cause:** user reiterated that every channel's latest reading must
+  contribute after 19259 still reported missing channels. The preceding COC
+  implementation loaded all nine runs but retained a numeric-criteria filter:
+  runs 1-4 used 2.5/2.25 dB failure/warning limits, runs 5-9 used 3.0/2.5 dB.
+  This excluded the full run and left only 72 channels. The prior explanation
+  identified the issue but did not implement the correction; this entry does.
+- **Implemented:** COC source compatibility no longer rejects historical
+  numeric criteria/profile changes. The newest raw readings are selected
+  first, then validated against the report context's one saved criteria
+  snapshot. Database context selection remains the latest eligible run. Unit,
+  switch, assignment, band, model/mode, source classification, mapping, void,
+  supersession and required replacement-retest checks remain in force. No
+  older-pass fallback is allowed. Replacement-analysis history rules did not
+  change. Shared COC-based composite assessment also retains newer readings
+  across historical limit changes.
+- **Files:** `domain/coc_preparation.py`, `ui/coc_export_dialog.py`,
+  `ilm_app.py`, `infrastructure/coc_export.py` and its exporter adapter; COC
+  preparation/current-database/report-mode tests; owning data/database/design/
+  testing docs, operator guide and install notes. Preview/failure messages
+  identify the applied limit; output copies print that same limit on every
+  page and retain criteria/run provenance. Bundled source templates are not
+  edited, and historical SQL criteria/readings are not rewritten.
+- **Automated Verified:** Python 3.11 x86/offscreen Qt,
+  `python -B -m unittest discover -s tests`: **1,080 tests, OK, 13 SQL
+  integration skips** (`LWB_TEST_SQL_CONNECTION_STRING` unset). The earlier
+  focused COC/main-window suite passed 179 tests. Regressions cover an older
+  full pass with newer partial runs under changed limits, newer failure
+  precedence, export criteria provenance, and updated limits on every page
+  for all 18 existing actual-template boundary/scope export cases.
+- **Read-only actual-data verification:** SQL client queries confirmed 19259
+  has nine runs, assignment 30, all 288 logical channels measured, and no
+  replacement/spare events. A temporary JSON snapshot was evaluated with the
+  corrected domain code: Both, 1310-only and 1550-only each returned 288
+  channels, zero missing/excluded channels/runs, zero failures/issues, and
+  eligibility under context Run 9's 3.0 dB limit. Independently sorted every
+  measurement's UTC time/attempt/ID and matched all 288 selected IDs in every
+  scope. A local 1310-only workbook was reopened to verify channels 1-288,
+  six page breaks and `< 3 dB` on every table header. Artifacts are under
+  `%TEMP%/lwb-coc-19259-criteria-regression-20261218.json` and
+  `%TEMP%/lwb-coc-19259-regression-output/`; these are local regression evidence,
+  not released certificates.
+- **Environment limits:** Python ODBC inspection returned generic HY000;
+  read-only SQLCMD/.NET SqlClient succeeded. The first SqlClient snapshot
+  attempt used an invalid connection-key spelling; corrected to
+  `ApplicationIntent`. Empty-run JSON omitted its measurement array; the
+  disposable verification command was corrected to treat it as empty. These
+  inspection issues did not mutate SQL or affect the corrected app source.
+- **Remaining:** rebuild/reopen and repeat Write COC in the packaged app on
+  19259, then qualify physical output as required. No database migration,
+  SQL writes, hardware commands, build, commit, or network publication occurred.
+  Existing updater, generated build/dist files and unrelated edits preserved.
+
+### 2026-12-18 — Fresh current-unit COC and wavelength scopes (uncommitted against `d954c76`)
+
+- **Approval/status:** user approved implementation of fresh all-run COC
+  preparation, optional 1310-only/1550-only reports using supplied templates,
+  and 288-channel pagination. **Implemented / Automated Verified / Manual
+  Verification Pending** on `connection-cleanup`, application 1.36.0.
+- **Change:** `application/coc_database.py` reads unit history and current
+  routing in a bounded rollback-only SERIALIZABLE session, retaining actual
+  assignment/switch identities. The latest eligible run in the active
+  assignment supplies metadata. `ui/coc_snapshot_loader.py` owns background
+  reads; explicit preparation, confirmation, and final export check fresh
+  fingerprints. Changes require review; read failure cannot use cached data.
+  Historical table/status refreshes keep their existing query-free path.
+- **Report rules:** `domain/coc_report.py`, preparation, workflow, and dialog
+  support Both (default) and OSX-150 SM single-wavelength scopes. Selection
+  still chooses the newest whole accepted pair before validation, without
+  older-pass fallback. Voids, supersession, hardware/criteria/band compatibility,
+  current routing and post-replacement verification remain enforced. Single
+  scope changes report validation/output only, not acquisition/table status.
+- **Workbook/package:** exporter repeats 45-channel pages with table headers,
+  logos, row styles and merges; 288 channels produce seven pages. Scope suffixes
+  distinguish single filenames; workbook description JSON records scope/check
+  time and source run/measurement/attempt IDs. Both new templates are included
+  by `ilm_app.spec` and required by `verify_release.ps1`; their original bytes
+  remain unchanged. Existing updater packaging fixture was extended to match.
+  Owning architecture/layout/testing docs, operator guide, and install notes
+  were updated; unrelated updater and existing build/dist work was preserved.
+- **Automated evidence:** Python 3.11 x86, Windows, offscreen Qt:
+  `python -B -m unittest discover -s tests` — **1,077 tests, zero failures or
+  errors, 13 skipped** (SQL integration requires
+  `LWB_TEST_SQL_CONNECTION_STRING`). New scope/current-database/dialog suite:
+  **25 passed**. Actual-template checks export 36/45/46/48/49/288 channels in
+  all three scopes and verify coverage, source-template hashes, drawings,
+  formatting, breaks and provenance. A UI-level single-scope export test checks
+  the selected template/scope and fresh source provenance.
+- **Static checks:** 20 changed/new Python/spec files compiled in memory with
+  no bytecode output; both changed PowerShell scripts parsed successfully;
+  operator-guide HTML tags are balanced; `git diff --check` passed. The only
+  Git warning concerns pre-existing line-ending normalization in the unrelated
+  `package_release.ps1` work.
+- **Failures corrected:** UI tuple matching could reset scope on refresh;
+  scalar combo data fixed it. A shared helper initially introduced fresh reads
+  into status refreshes and broke a mocked database UI test; explicit export
+  now has a separate helper, and database UI plus full regression checks pass.
+- **Manual evidence:** hidden Excel COM opened only synthetic output copies
+  read-only and exported Both/1310-only/1550-only 288-channel workbooks to PDF.
+  Each PDF has exactly seven pages. Rendered first/continuation/last-page
+  samples show readable headers, logos, values, final channels 271-288, and
+  page numbering. Temporary artifacts:
+  `%TEMP%/lwb-coc-preview-aaba1855eee44a629e53e8a0c3b58d1a`.
+- **Remaining:** qualify actual SQL Server reads/concurrency and the rebuilt
+  application on the target station, plus physical-printer output. No hardware
+  commands, live SQL operations, schema migration, build, commit, or network
+  publication occurred in this task. Rebuild normally when ready to try the
+  feature; no migration is needed. Multi-switch setup remains separate work.
+
+### 2026-12-17 — Standalone managed installer/updater (uncommitted against `d954c76`)
+
+- **Approval/scope:** implemented the accepted user-run shared-ZIP installer/
+  updater proposal. Deployment tooling only; no application acquisition/UI,
+  hardware commands, SQL data/schema, or migration behavior changed.
+- **Implemented:** root `Install or Update Light Workbench.cmd` launches
+  `tools/updater/Update-LightWorkbench.ps1`. Windows Forms uses a background
+  PowerShell runspace and progress queue for checking/installing. It supports
+  the supplied V: release folder or a user-entered UNC/local source, displays
+  available/installed build identity and database notices, confirms installation,
+  offers launch afterward, and permits same-build shortcut repair. Stations need
+  Windows PowerShell 5.1, not Python. No elevation/prerequisite installer is run.
+- **Ownership/recovery:** `Updater.Core.ps1` owns the new/empty or marked per-user
+  Programs/LightWorkbench root, a complete Application folder, one Previous,
+  independent Updater, journal and GUID staging. A named mutex serializes updates;
+  running applications must close normally and are never terminated. A local
+  ZIP copy must match publication size/hash and unchanged release identity.
+  Unsafe/duplicate/linked entries, unexpected files, changed hashes, missing
+  templates/migrations and private VC runtimes are rejected before activation.
+  Canonical paths/reparse guards restrict cleanup. Same-volume directory moves
+  and an atomically replaced journal recover interrupted switches before network
+  access; the two managed desktop shortcuts are snapshotted/restored as well.
+  Damaged current metadata preserves the existing backup. Unrecognized recovery
+  state is retained for review rather than deleted. Stable updater scripts are
+  create-only; engine upgrades remain a separate bootstrap deployment, preserving
+  settings/logs. Station configs/logs/QSettings/exports/manual installations are
+  outside update ownership. Ordinary update access to the release share is read-only.
+- **Release tooling:** build copies bootstrap files and writes a unique build ID/
+  exact file inventory through `tools/release_metadata.py`; verification checks
+  payload integrity and source/built version agreement. Packaging retains the
+  existing versioned application ZIP and adds LightWorkbench-release.json plus
+  LightWorkbench-Installer.zip. Publisher copies the application ZIP as the fixed
+  LightWorkbench.zip and publishes the matching JSON last. Metadata reports the
+  required database schema; no database migration is performed. The standalone
+  `package_updater.ps1` creates the bootstrap without rebuilding the application.
+- **Automated verified:** Python 3.11 x86 `-B -m unittest discover -s tests`:
+  **1,059 tests OK, 13 opt-in SQL integration skips**, 38.117 s. Final focused
+  metadata/updater run: **9 tests OK**, 17.015 s. The Windows test exercises
+  **25 scenarios** in disposable paths containing spaces/apostrophes, including
+  actual ZIP/filesystem/COM shortcuts, background runspace, process-list fakes,
+  update serialization, locked files, rollback/offline recovery, shortcut backup,
+  corrupt/unsafe archives, preserved unrelated data and complete synthetic release
+  packaging/install. Synthetic executables were never launched. Earlier test runs
+  exposed the .NET null-string File.Replace binding and mixed verifier output;
+  both were corrected and retested. Seven PowerShell files parse successfully;
+  three Python files compile without bytecode; diff checks pass.
+- **Artifact:** generated ignored `releases/LightWorkbench-Installer.zip`, 9,960
+  bytes, SHA-256 `620079d1b88ee38b75f5f6b7bc13d1d529c75722a2a08ae3e6f192b90420ca84`.
+  Its three entries pass CRC checks and match source bytes exactly. Only this
+  requested bootstrap artifact was generated; existing build/dist payloads were
+  not edited. README_INSTALL, PROGRAM_DESIGN, PROJECT_LAYOUT and TESTING_AND_RELEASE
+  describe operator/publisher workflow, ownership and qualification limits.
+- **Manual verification pending / next:** rebuild and smoke-test the actual
+  application, package it with the matching JSON, publish the release explicitly,
+  and qualify the bootstrap UI/share access/close-and-launch/settings retention
+  on one target workstation before rollout. No actual share access/publication,
+  real user desktop changes, installed application upgrade, hardware/SQL test,
+  app build, deployment acceptance or commit was performed. Retained binaries do
+  not reverse SQL migrations or prove compatibility. Changes await user review.
 
 ### 2026-12-04 — Efficiency chunk 4: lightweight database monitoring (uncommitted against `dbcf766`)
 

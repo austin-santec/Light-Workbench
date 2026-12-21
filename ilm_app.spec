@@ -7,6 +7,7 @@ project_root = Path(SPEC).resolve().parent
 sys.path.insert(0, str(project_root))
 
 from tools.release_resources import discover_sql_migrations
+from config.app_config import COC_SINGLE_WAVELENGTH_FILENAMES
 
 
 migration_directory = (
@@ -76,6 +77,8 @@ a = Analysis(
             ".",
         ),
     ]
+    + [(str(project_root / "Templates" / name), "Templates")
+       for name in COC_SINGLE_WAVELENGTH_FILENAMES.values()]
     + migration_datas,
     hiddenimports=["PyQt5.sip", "pyvisa"],
     hookspath=[],

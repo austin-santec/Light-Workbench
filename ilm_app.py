@@ -5,7 +5,7 @@ import time
 import traceback
 import uuid
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from PyQt5.QtCore import (
@@ -223,6 +223,8 @@ from ui.admin_config import AdminConfigDialog, AdminPasswordDialog
 from ui.timing_profiles import TimingProfilesDialog
 from ui.reading_history import ReadingHistoryDialog
 from ui.coc_export_dialog import CocExportDialog, format_optimization_warning
+from ui.coc_snapshot_loader import read_coc_snapshot
+from domain.coc_report import report_wavelengths
 from ui.switch_ip import SwitchIpAddressDialog
 from ui.database_reports import DatabaseReportsDialog
 from ui.database_replacements import DatabaseReplacementDialog
@@ -4777,11 +4779,15 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
         )
 
     def coc_template_path(
-        self, front_panel_channel_count=45, switch_model="OSX-150", wavelength_mode="SM"
+        self, front_panel_channel_count=45, switch_model="OSX-150", wavelength_mode="SM", report_wavelengths_nm=None
     ):
         """Resolve the validated template for a model, mode, and capacity."""
         model = normalize_switch_model(switch_model)
         mode = str(wavelength_mode or "SM").strip().upper()
+        if report_wavelengths_nm is not None and len(report_wavelengths_nm) == 1:
+            filename = self.coc_exporter.template_filename_for_profile(model, mode, front_panel_channel_count, report_wavelengths_nm)
+            roots = [Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)), Path(sys.executable).parent] if getattr(sys, "frozen", False) else [Path(__file__).resolve().parent]
+            return next((root / "Templates" / filename for root in roots if (root / "Templates" / filename).is_file()), roots[0] / "Templates" / filename)
         capacity = 45 if int(front_panel_channel_count) <= 45 else 48
         configured = self.settings.value(
             self._coc_template_setting_key(model, mode, capacity), ""
@@ -11513,6 +11519,10 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                 and self.database_run_context.run.analysis_status == "excluded"
             )
         )
+        if self.database_run_context is not None:
+            # A historical/empty/voided displayed run identifies the unit only.
+            # Fresh preparation decides availability against current database data.
+            coc_eligible = self.run_data is not None
         self.write_coc_button.setEnabled(coc_eligible)
         self.copy_raw_data_button.setEnabled(current_readings)
         self.write_coc_action.setEnabled(coc_eligible)
@@ -11563,8 +11573,21 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
         self.run_recorder.save(self.run_data.measurements)
         self.persist_unit_record()
 
+    def _current_coc_run_options(self):
+        """Read fresh report inputs without changing historical status refreshes."""
+        if self.database_run_context is not None:
+            unit_id = self.database_run_context.unit.unit_id
+            self._coc_preparation_snapshot = read_coc_snapshot(
+                lambda: self.database_workflow.load_coc_snapshot(unit_id), self
+            )
+            return [
+                CocRunOption(self._database_coc_source(context))
+                for context in self._coc_preparation_snapshot.contexts
+            ]
+        return self._coc_run_options()
+
     def _coc_run_options(self):
-        """Return persisted runs for the active unit, including legacy context."""
+        """Return the loaded context's sources for existing status/file workflows."""
         if self.database_run_context is not None:
             context = self.database_run_context
             current = context.run
@@ -11619,14 +11642,16 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
         return message.clickedButton() is write_button
 
     def _select_coc_template(
-        self, front_panel_channel_count, switch_model="OSX-150", wavelength_mode="SM"
+        self, front_panel_channel_count, switch_model="OSX-150", wavelength_mode="SM", report_wavelengths_nm=None
     ):
         model = normalize_switch_model(switch_model)
         mode = str(wavelength_mode or "SM").strip().upper()
-        template = self.coc_template_path(
-            front_panel_channel_count, model, mode
-        )
-        required_capacity = 45 if front_panel_channel_count <= 45 else 48
+        wavelengths = report_wavelengths(model, mode, report_wavelengths_nm)
+        if len(wavelengths) == 1:
+            template = self.coc_template_path(front_panel_channel_count, model, mode, wavelengths)
+        else:
+            template = self.coc_template_path(front_panel_channel_count, model, mode)
+        required_capacity = 45 if front_panel_channel_count <= 45 or len(wavelengths) == 1 else 48
         if template.is_file():
             try:
                 profile = self.coc_exporter.inspect_template_profile(template)
@@ -11637,6 +11662,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                 and profile.model == model
                 and profile.wavelength_mode == mode
                 and profile.capacity == required_capacity
+                and profile.wavelengths_nm == wavelengths
             ):
                 return template
 
@@ -11654,6 +11680,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
             profile.model != model
             or profile.wavelength_mode != mode
             or profile.capacity != required_capacity
+            or profile.wavelengths_nm != wavelengths
         ):
             raise ValueError(
                 "The selected template is %s %s with capacity %d; "
@@ -11667,6 +11694,8 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                     required_capacity,
                 )
             )
+        if len(wavelengths) == 1:
+            return Path(selected)
         self.settings.setValue(
             self._coc_template_setting_key(model, mode, required_capacity),
             selected,
@@ -11836,6 +11865,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
     def write_coc(self):
         """Prepare, validate, and write a complete COC from persisted runs."""
         attempt_id = self._new_coc_attempt_id()
+        self._coc_preparation_snapshot = None
         if self.run_data is None:
             self._record_coc_terminal(
                 attempt_id,
@@ -11846,8 +11876,12 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
             )
             QMessageBox.information(self, "No run loaded", "Load or start a run first.")
             return
+        if self._database_write_request_in_flight or self._database_persistence_waiting_for_ack:
+            self._record_coc_terminal(attempt_id, "blocked", "precondition", reason_code="pending_measurement_save")
+            QMessageBox.information(self, "Measurement save pending", "Finish the pending database save before preparing a COC.")
+            return
         try:
-            options = self._coc_run_options()
+            options = self._current_coc_run_options()
         except Exception as error:
             self._record_coc_terminal(
                 attempt_id,
@@ -11891,14 +11925,35 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
             status="started",
         )
 
-        def prepare(base, count, supplemental):
+        def prepare(base, count, supplemental, wavelengths=None, failure_limit_override=None):
+            snapshot = self._coc_preparation_snapshot
+            replacements = self.completed_replacements
+            spares = self.designated_spares
+            if snapshot is not None:
+                by_id = {item.replacement_id: item for item in snapshot.routing.replacement_history}
+                replacements = [
+                    {"current_port": item.logical_channel, "replacement_port": item.effective_physical_port,
+                     "logical_channel": item.logical_channel,
+                     "recorded_at_utc": by_id[item.latest_replacement_id].replaced_at_utc.isoformat()}
+                    for item in snapshot.routing.channel_map if item.latest_replacement_id in by_id
+                ]
+                spares = snapshot.routing.active_spares
             return self.coc_workflow.prepare(
                 base,
                 count,
                 source_runs=supplemental,
-                completed_replacements=self.completed_replacements,
-                designated_spares=self.designated_spares,
+                completed_replacements=replacements,
+                designated_spares=spares,
+                report_wavelengths_nm=wavelengths,
+                fail_limit_override_db=failure_limit_override,
+                admin_authorized=self.admin_session.is_active,
             )
+
+        def refresh_sources():
+            previous = self._coc_preparation_snapshot
+            options = self._current_coc_run_options()
+            current = self._coc_preparation_snapshot
+            return options, current.context_run_id, current.checked_at_utc, current.fingerprint != previous.fingerprint
 
         def record_blocked_validation(result):
             self._record_coc_event(
@@ -11919,6 +11974,13 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                     else self.run_data.source_path
                 ),
                 validation_blocked_callback=record_blocked_validation,
+                report_prepare_callback=prepare,
+                refresh_sources_callback=refresh_sources if self._coc_preparation_snapshot is not None else None,
+                current_unit=self._coc_preparation_snapshot is not None,
+                preferred_run_id=self._coc_preparation_snapshot.context_run_id if self._coc_preparation_snapshot else None,
+                checked_at_utc=self._coc_preparation_snapshot.checked_at_utc if self._coc_preparation_snapshot else None,
+                admin_allowed=self.admin_session.is_active,
+                override_prepare_callback=prepare,
                 parent=self,
             )
         except Exception as error:
@@ -12080,6 +12142,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                 result.front_panel_channel_count,
                 coc_model,
                 coc_mode,
+                **({"report_wavelengths_nm": result.report_wavelengths_nm} if len(result.report_wavelengths_nm) == 1 else {}),
             )
             if template is None:
                 self._record_coc_event(
@@ -12114,6 +12177,17 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                     )
                     return
                 destination = Path(selected_destination)
+            if self._coc_preparation_snapshot is not None:
+                previous = self._coc_preparation_snapshot
+                self._current_coc_run_options()
+                if previous.fingerprint != self._coc_preparation_snapshot.fingerprint:
+                    self._record_coc_terminal(attempt_id, "blocked", "revalidation", reason_code="source_data_changed")
+                    QMessageBox.warning(self, "COC data changed", "Saved data or mapping changed while preparing the report. Select Write COC again to review the latest result.")
+                    return
+            if result.fail_limit_override_db is not None and not self.admin_session.is_active:
+                self._record_coc_terminal(attempt_id, "blocked", "authorization", reason_code="admin_required")
+                QMessageBox.warning(self, "Administrator mode required", "Administrator mode must remain active to export with a custom COC failure limit.")
+                return
             self._record_coc_event(
                 "export.coc_started",
                 attempt_id,
@@ -12134,6 +12208,9 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                 ),
                 switch_model=coc_model,
                 wavelength_mode=coc_mode,
+                details="Report wavelengths: %s nm; failure limit: %g dB; admin override: %s"
+                % ("/".join(map(str, result.report_wavelengths_nm)), result.fail_limit_db,
+                   result.fail_limit_override_db is not None),
                 status="started",
             )
             output_path = self.coc_exporter.export(
@@ -12147,6 +12224,28 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                 coc_attempt_id=attempt_id,
                 switch_model=coc_model,
                 wavelength_mode=coc_mode,
+                **({"report_wavelengths_nm": result.report_wavelengths_nm} if len(result.report_wavelengths_nm) == 1 else {}),
+                provenance={
+                    "report_wavelengths_nm": result.report_wavelengths_nm,
+                    "publication_fail_limit_db": result.fail_limit_db,
+                    "criteria_run_id": base_run.run_id,
+                    "criteria_run_number": base_run.run_number,
+                    "criteria": dict(result.effective_criteria),
+                    "source_criteria": dict(base_run.criteria or {}),
+                    "failure_limit_override": (
+                        {"original_limit_db": result.original_fail_limit_db,
+                         "export_limit_db": result.fail_limit_db,
+                         "authorized_by": self._operator_initials(),
+                         "authorized_at_utc": datetime.now(timezone.utc).isoformat()}
+                        if result.fail_limit_override_db is not None else None
+                    ),
+                    "checked_at_utc": self._coc_preparation_snapshot.checked_at_utc.isoformat() if self._coc_preparation_snapshot else None,
+                    "source_runs": result.source_run_numbers,
+                    "channels": [{"channel": item.record.channel, "run_id": item.source_run_id,
+                                  "run_number": item.source_run_number, "measurement_id": item.measurement_id,
+                                  "attempt": item.attempt_number} for item in result.channels],
+                },
+                fail_limit_db=result.fail_limit_db,
             )
             override_text = "; ".join(
                 "Channel %d = Run %d / Physical Port %d"
@@ -12176,9 +12275,11 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                     "COC template": str(template),
                     "COC switch model": coc_model,
                     "COC wavelength mode": coc_mode,
+                    "COC report wavelengths nm": ",".join(map(str, result.report_wavelengths_nm)),
+                    "COC failure limit dB": str(result.fail_limit_db),
                     "COC wavelength pair": "%d/%d nm"
-                    % tuple(base_run.measurements[0].opm_wavelengths_nm)
-                    if base_run.measurements
+                    % tuple(result.report_wavelengths_nm)
+                    if len(result.report_wavelengths_nm) == 2
                     else "",
                     "COC front panel channels": str(result.front_panel_channel_count),
                     "COC base run": "Run %d" % result.base_run_number,

@@ -52,6 +52,7 @@ imports:
  &#8226;   <a href="#dataclasses">dataclasses</a>
  &#8226;   <a href="#datetime">datetime</a>
  &#8226;   <a href="#domain.coc_preparation">domain.coc_preparation</a>
+ &#8226;   <a href="#domain.coc_report">domain.coc_report</a>
  &#8226;   <a href="#domain.comparison">domain.comparison</a>
  &#8226;   <a href="#domain.database_records">domain.database_records</a>
  &#8226;   <a href="#domain.extra_ports">domain.extra_ports</a>
@@ -242,6 +243,7 @@ imports:
  &#8226;   <a href="#types">types</a>
  &#8226;   <a href="#ui.admin_config">ui.admin_config</a>
  &#8226;   <a href="#ui.coc_export_dialog">ui.coc_export_dialog</a>
+ &#8226;   <a href="#ui.coc_snapshot_loader">ui.coc_snapshot_loader</a>
  &#8226;   <a href="#ui.collapsible_group_box">ui.collapsible_group_box</a>
  &#8226;   <a href="#ui.database_replacements">ui.database_replacements</a>
  &#8226;   <a href="#ui.database_reports">ui.database_reports</a>
@@ -457,6 +459,7 @@ imported by:
  &#8226;   <a href="#ilm_app.py">ilm_app.py</a>
  &#8226;   <a href="#ui.admin_config">ui.admin_config</a>
  &#8226;   <a href="#ui.coc_export_dialog">ui.coc_export_dialog</a>
+ &#8226;   <a href="#ui.coc_snapshot_loader">ui.coc_snapshot_loader</a>
  &#8226;   <a href="#ui.collapsible_group_box">ui.collapsible_group_box</a>
  &#8226;   <a href="#ui.database_replacements">ui.database_replacements</a>
  &#8226;   <a href="#ui.database_reports">ui.database_reports</a>
@@ -521,6 +524,7 @@ imported by:
  &#8226;   <a href="#ilm_app.py">ilm_app.py</a>
  &#8226;   <a href="#ui.admin_config">ui.admin_config</a>
  &#8226;   <a href="#ui.coc_export_dialog">ui.coc_export_dialog</a>
+ &#8226;   <a href="#ui.coc_snapshot_loader">ui.coc_snapshot_loader</a>
  &#8226;   <a href="#ui.collapsible_group_box">ui.collapsible_group_box</a>
  &#8226;   <a href="#ui.database_replacements">ui.database_replacements</a>
  &#8226;   <a href="#ui.database_reports">ui.database_reports</a>
@@ -570,7 +574,8 @@ imported by:
   <a target="code" href="///C:/Users/Austin/AppData/Local/Programs/Python/Python311-32/Lib/__future__.py" type="text/plain"><tt>__future__</tt></a>
 <span class="moduletype">SourceModule</span>  <div class="import">
 imported by:
-    <a href="#application.coc_workflow">application.coc_workflow</a>
+    <a href="#application.coc_database">application.coc_database</a>
+ &#8226;   <a href="#application.coc_workflow">application.coc_workflow</a>
  &#8226;   <a href="#application.database_diagnostics">application.database_diagnostics</a>
  &#8226;   <a href="#application.database_health_monitor">application.database_health_monitor</a>
  &#8226;   <a href="#application.database_primary_workflow">application.database_primary_workflow</a>
@@ -585,6 +590,7 @@ imported by:
  &#8226;   <a href="#application.unit_switch_workflow">application.unit_switch_workflow</a>
  &#8226;   <a href="#config.database_config">config.database_config</a>
  &#8226;   <a href="#domain.coc_preparation">domain.coc_preparation</a>
+ &#8226;   <a href="#domain.coc_report">domain.coc_report</a>
  &#8226;   <a href="#domain.database_records">domain.database_records</a>
  &#8226;   <a href="#domain.database_reporting">domain.database_reporting</a>
  &#8226;   <a href="#domain.database_run_lifecycle">domain.database_run_lifecycle</a>
@@ -1650,6 +1656,7 @@ imports:
   <div class="import">
 imported by:
     <a href="#application.admin_session">application.admin_session</a>
+ &#8226;   <a href="#application.coc_database">application.coc_database</a>
  &#8226;   <a href="#application.coc_workflow">application.coc_workflow</a>
  &#8226;   <a href="#application.database_diagnostics">application.database_diagnostics</a>
  &#8226;   <a href="#application.database_health_monitor">application.database_health_monitor</a>
@@ -1698,6 +1705,34 @@ imports:
   <div class="import">
 imported by:
     <a href="#ilm_app.py">ilm_app.py</a>
+
+  </div>
+
+</div>
+
+<div class="node">
+  <a name="application.coc_database"></a>
+  <a target="code" href="///C:/Users/Austin/Documents/Python%20Stuff/ILM%20Python%20Testing/application/coc_database.py" type="text/plain"><tt>application.coc_database</tt></a>
+<span class="moduletype">SourceModule</span>  <div class="import">
+imports:
+    <a href="#__future__">__future__</a>
+ &#8226;   <a href="#application">application</a>
+ &#8226;   <a href="#application.database_primary_workflow">application.database_primary_workflow</a>
+ &#8226;   <a href="#application.database_run_read_model">application.database_run_read_model</a>
+ &#8226;   <a href="#application.replacement_persistence_workflow">application.replacement_persistence_workflow</a>
+ &#8226;   <a href="#application.run_lifecycle_workflow">application.run_lifecycle_workflow</a>
+ &#8226;   <a href="#collections.abc">collections.abc</a>
+ &#8226;   <a href="#dataclasses">dataclasses</a>
+ &#8226;   <a href="#datetime">datetime</a>
+ &#8226;   <a href="#domain.database_records">domain.database_records</a>
+ &#8226;   <a href="#hashlib">hashlib</a>
+ &#8226;   <a href="#json">json</a>
+ &#8226;   <a href="#typing">typing</a>
+
+  </div>
+  <div class="import">
+imported by:
+    <a href="#application.database_primary_workflow">application.database_primary_workflow</a>
 
   </div>
 
@@ -1781,6 +1816,7 @@ imported by:
 imports:
     <a href="#__future__">__future__</a>
  &#8226;   <a href="#application">application</a>
+ &#8226;   <a href="#application.coc_database">application.coc_database</a>
  &#8226;   <a href="#application.database_reporting">application.database_reporting</a>
  &#8226;   <a href="#application.database_run_read_model">application.database_run_read_model</a>
  &#8226;   <a href="#application.measurement_persistence_workflow">application.measurement_persistence_workflow</a>
@@ -1804,7 +1840,8 @@ imports:
   </div>
   <div class="import">
 imported by:
-    <a href="#ilm_app.py">ilm_app.py</a>
+    <a href="#application.coc_database">application.coc_database</a>
+ &#8226;   <a href="#ilm_app.py">ilm_app.py</a>
  &#8226;   <a href="#infrastructure.database.runtime">infrastructure.database.runtime</a>
 
   </div>
@@ -1885,7 +1922,8 @@ imports:
   </div>
   <div class="import">
 imported by:
-    <a href="#application.database_primary_workflow">application.database_primary_workflow</a>
+    <a href="#application.coc_database">application.coc_database</a>
+ &#8226;   <a href="#application.database_primary_workflow">application.database_primary_workflow</a>
  &#8226;   <a href="#application.database_reporting">application.database_reporting</a>
 
   </div>
@@ -2215,7 +2253,8 @@ imports:
   </div>
   <div class="import">
 imported by:
-    <a href="#application.database_primary_workflow">application.database_primary_workflow</a>
+    <a href="#application.coc_database">application.coc_database</a>
+ &#8226;   <a href="#application.database_primary_workflow">application.database_primary_workflow</a>
  &#8226;   <a href="#ilm_app.py">ilm_app.py</a>
  &#8226;   <a href="#ui.database_replacements">ui.database_replacements</a>
 
@@ -2272,7 +2311,8 @@ imports:
   </div>
   <div class="import">
 imported by:
-    <a href="#application.database_primary_workflow">application.database_primary_workflow</a>
+    <a href="#application.coc_database">application.coc_database</a>
+ &#8226;   <a href="#application.database_primary_workflow">application.database_primary_workflow</a>
  &#8226;   <a href="#ilm_app.py">ilm_app.py</a>
 
   </div>
@@ -3873,7 +3913,8 @@ imports:
   </div>
   <div class="import">
 imported by:
-    <a href="#application.database_run_read_model">application.database_run_read_model</a>
+    <a href="#application.coc_database">application.coc_database</a>
+ &#8226;   <a href="#application.database_run_read_model">application.database_run_read_model</a>
  &#8226;   <a href="#application.live_controller">application.live_controller</a>
  &#8226;   <a href="#application.measurement_persistence_workflow">application.measurement_persistence_workflow</a>
  &#8226;   <a href="#application.measurement_worker">application.measurement_worker</a>
@@ -3887,6 +3928,7 @@ imported by:
  &#8226;   <a href="#asyncio.base_events">asyncio.base_events</a>
  &#8226;   <a href="#asyncio.coroutines">asyncio.coroutines</a>
  &#8226;   <a href="#configparser">configparser</a>
+ &#8226;   <a href="#domain.coc_report">domain.coc_report</a>
  &#8226;   <a href="#domain.comparison">domain.comparison</a>
  &#8226;   <a href="#domain.measurement">domain.measurement</a>
  &#8226;   <a href="#domain.measurement_timing">domain.measurement_timing</a>
@@ -3914,6 +3956,7 @@ imported by:
  &#8226;   <a href="#tracemalloc">tracemalloc</a>
  &#8226;   <a href="#typing">typing</a>
  &#8226;   <a href="#typing_extensions">typing_extensions</a>
+ &#8226;   <a href="#ui.coc_snapshot_loader">ui.coc_snapshot_loader</a>
  &#8226;   <a href="#xml.etree.ElementTree">xml.etree.ElementTree</a>
 
   </div>
@@ -4495,7 +4538,8 @@ imports:
   </div>
   <div class="import">
 imported by:
-    <a href="#application.coc_workflow">application.coc_workflow</a>
+    <a href="#application.coc_database">application.coc_database</a>
+ &#8226;   <a href="#application.coc_workflow">application.coc_workflow</a>
  &#8226;   <a href="#application.database_health_monitor">application.database_health_monitor</a>
  &#8226;   <a href="#application.database_primary_workflow">application.database_primary_workflow</a>
  &#8226;   <a href="#application.database_reporting">application.database_reporting</a>
@@ -4582,6 +4626,7 @@ imported by:
  &#8226;   <a href="#PyQt5.QtGui">PyQt5.QtGui</a>
  &#8226;   <a href="#PyQt5.QtWidgets">PyQt5.QtWidgets</a>
  &#8226;   <a href="#_strptime">_strptime</a>
+ &#8226;   <a href="#application.coc_database">application.coc_database</a>
  &#8226;   <a href="#application.database_health_monitor">application.database_health_monitor</a>
  &#8226;   <a href="#application.database_primary_workflow">application.database_primary_workflow</a>
  &#8226;   <a href="#application.database_reporting">application.database_reporting</a>
@@ -4725,6 +4770,7 @@ imports:
   <div class="import">
 imported by:
     <a href="#domain.coc_preparation">domain.coc_preparation</a>
+ &#8226;   <a href="#domain.coc_report">domain.coc_report</a>
  &#8226;   <a href="#domain.comparison">domain.comparison</a>
  &#8226;   <a href="#domain.database_records">domain.database_records</a>
  &#8226;   <a href="#domain.database_reporting">domain.database_reporting</a>
@@ -4772,6 +4818,7 @@ imports:
  &#8226;   <a href="#dataclasses">dataclasses</a>
  &#8226;   <a href="#datetime">datetime</a>
  &#8226;   <a href="#domain">domain</a>
+ &#8226;   <a href="#domain.coc_report">domain.coc_report</a>
  &#8226;   <a href="#domain.limit_profiles">domain.limit_profiles</a>
  &#8226;   <a href="#domain.models">domain.models</a>
  &#8226;   <a href="#domain.part_numbers">domain.part_numbers</a>
@@ -4787,6 +4834,27 @@ imported by:
  &#8226;   <a href="#application.database_run_read_model">application.database_run_read_model</a>
  &#8226;   <a href="#domain">domain</a>
  &#8226;   <a href="#ilm_app.py">ilm_app.py</a>
+ &#8226;   <a href="#ui.coc_export_dialog">ui.coc_export_dialog</a>
+
+  </div>
+
+</div>
+
+<div class="node">
+  <a name="domain.coc_report"></a>
+  <a target="code" href="///C:/Users/Austin/Documents/Python%20Stuff/ILM%20Python%20Testing/domain/coc_report.py" type="text/plain"><tt>domain.coc_report</tt></a>
+<span class="moduletype">SourceModule</span>  <div class="import">
+imports:
+    <a href="#__future__">__future__</a>
+ &#8226;   <a href="#collections.abc">collections.abc</a>
+ &#8226;   <a href="#domain">domain</a>
+
+  </div>
+  <div class="import">
+imported by:
+    <a href="#domain.coc_preparation">domain.coc_preparation</a>
+ &#8226;   <a href="#ilm_app.py">ilm_app.py</a>
+ &#8226;   <a href="#infrastructure.coc_export">infrastructure.coc_export</a>
  &#8226;   <a href="#ui.coc_export_dialog">ui.coc_export_dialog</a>
 
   </div>
@@ -4831,7 +4899,8 @@ imports:
   </div>
   <div class="import">
 imported by:
-    <a href="#application.database_primary_workflow">application.database_primary_workflow</a>
+    <a href="#application.coc_database">application.coc_database</a>
+ &#8226;   <a href="#application.database_primary_workflow">application.database_primary_workflow</a>
  &#8226;   <a href="#application.database_repositories">application.database_repositories</a>
  &#8226;   <a href="#application.database_run_read_model">application.database_run_read_model</a>
  &#8226;   <a href="#application.measurement_persistence_workflow">application.measurement_persistence_workflow</a>
@@ -9358,7 +9427,8 @@ imports:
   </div>
   <div class="import">
 imported by:
-    <a href="#domain.effective_replacement_analysis">domain.effective_replacement_analysis</a>
+    <a href="#application.coc_database">application.coc_database</a>
+ &#8226;   <a href="#domain.effective_replacement_analysis">domain.effective_replacement_analysis</a>
  &#8226;   <a href="#domain.measurement_attempts">domain.measurement_attempts</a>
  &#8226;   <a href="#domain.reference_catalog">domain.reference_catalog</a>
  &#8226;   <a href="#hmac">hmac</a>
@@ -9501,6 +9571,7 @@ imports:
  &#8226;   <a href="#importlib">importlib</a>
  &#8226;   <a href="#importlib._bootstrap">importlib._bootstrap</a>
  &#8226;   <a href="#importlib._bootstrap_external">importlib._bootstrap_external</a>
+ &#8226;   <a href="#importlib.machinery">importlib.machinery</a>
  &#8226;   <a href="#sys">sys</a>
  &#8226;   <a href="#warnings">warnings</a>
 
@@ -9635,6 +9706,7 @@ imports:
   <div class="import">
 imported by:
     <a href="#ctypes.util">ctypes.util</a>
+ &#8226;   <a href="#importlib">importlib</a>
  &#8226;   <a href="#importlib.abc">importlib.abc</a>
  &#8226;   <a href="#inspect">inspect</a>
  &#8226;   <a href="#pkgutil">pkgutil</a>
@@ -10040,15 +10112,20 @@ imports:
  &#8226;   <a href="#copy">copy</a>
  &#8226;   <a href="#dataclasses">dataclasses</a>
  &#8226;   <a href="#datetime">datetime</a>
+ &#8226;   <a href="#domain.coc_report">domain.coc_report</a>
  &#8226;   <a href="#domain.limit_profiles">domain.limit_profiles</a>
  &#8226;   <a href="#infrastructure">infrastructure</a>
+ &#8226;   <a href="#json">json</a>
+ &#8226;   <a href="#math">math</a>
  &#8226;   <a href="#openpyxl">openpyxl</a>
+ &#8226;   <a href="#openpyxl.worksheet.pagebreak">openpyxl.worksheet.pagebreak</a>
  &#8226;   <a href="#os">os</a>
  &#8226;   <a href="#pathlib">pathlib</a>
  &#8226;   <a href="#posixpath">posixpath</a>
  &#8226;   <a href="#re">re</a>
  &#8226;   <a href="#shutil">shutil</a>
  &#8226;   <a href="#tempfile">tempfile</a>
+ &#8226;   <a href="#uuid">uuid</a>
  &#8226;   <a href="#xml.etree">xml.etree</a>
  &#8226;   <a href="#xml.etree.ElementTree">xml.etree.ElementTree</a>
  &#8226;   <a href="#zipfile">zipfile</a>
@@ -10836,10 +10913,12 @@ imports:
   </div>
   <div class="import">
 imported by:
-    <a href="#application.replacement_analysis_persistence">application.replacement_analysis_persistence</a>
+    <a href="#application.coc_database">application.coc_database</a>
+ &#8226;   <a href="#application.replacement_analysis_persistence">application.replacement_analysis_persistence</a>
  &#8226;   <a href="#domain.effective_replacement_analysis">domain.effective_replacement_analysis</a>
  &#8226;   <a href="#domain.measurement_attempts">domain.measurement_attempts</a>
  &#8226;   <a href="#domain.reference_catalog">domain.reference_catalog</a>
+ &#8226;   <a href="#infrastructure.coc_export">infrastructure.coc_export</a>
  &#8226;   <a href="#infrastructure.database.sql_repositories">infrastructure.database.sql_repositories</a>
  &#8226;   <a href="#infrastructure.diagnostic_export">infrastructure.diagnostic_export</a>
  &#8226;   <a href="#infrastructure.run_persistence">infrastructure.run_persistence</a>
@@ -11080,6 +11159,7 @@ imported by:
  &#8226;   <a href="#domain.replacements">domain.replacements</a>
  &#8226;   <a href="#domain.run_status">domain.run_status</a>
  &#8226;   <a href="#fractions">fractions</a>
+ &#8226;   <a href="#infrastructure.coc_export">infrastructure.coc_export</a>
  &#8226;   <a href="#op815_driver">op815_driver</a>
  &#8226;   <a href="#openpyxl.compat.strings">openpyxl.compat.strings</a>
  &#8226;   <a href="#openpyxl.drawing.drawing">openpyxl.drawing.drawing</a>
@@ -11090,6 +11170,7 @@ imported by:
  &#8226;   <a href="#random">random</a>
  &#8226;   <a href="#selectors">selectors</a>
  &#8226;   <a href="#statistics">statistics</a>
+ &#8226;   <a href="#ui.coc_export_dialog">ui.coc_export_dialog</a>
  &#8226;   <a href="#ui.idle_live_workflow">ui.idle_live_workflow</a>
 
   </div>
@@ -16428,7 +16509,8 @@ imports:
   </div>
   <div class="import">
 imported by:
-    <a href="#openpyxl.worksheet._reader">openpyxl.worksheet._reader</a>
+    <a href="#infrastructure.coc_export">infrastructure.coc_export</a>
+ &#8226;   <a href="#openpyxl.worksheet._reader">openpyxl.worksheet._reader</a>
  &#8226;   <a href="#openpyxl.worksheet.worksheet">openpyxl.worksheet.worksheet</a>
 
   </div>
@@ -19452,6 +19534,7 @@ imported by:
  &#8226;   <a href="#PyQt5.QtGui">PyQt5.QtGui</a>
  &#8226;   <a href="#PyQt5.QtWidgets">PyQt5.QtWidgets</a>
  &#8226;   <a href="#PyQt5.sip">PyQt5.sip</a>
+ &#8226;   <a href="#application.coc_database">application.coc_database</a>
  &#8226;   <a href="#application.database_health_monitor">application.database_health_monitor</a>
  &#8226;   <a href="#application.database_primary_workflow">application.database_primary_workflow</a>
  &#8226;   <a href="#application.database_repositories">application.database_repositories</a>
@@ -19509,6 +19592,7 @@ imported by:
  &#8226;   <a href="#pyvisa.typing">pyvisa.typing</a>
  &#8226;   <a href="#pyvisa.util">pyvisa.util</a>
  &#8226;   <a href="#typing_extensions">typing_extensions</a>
+ &#8226;   <a href="#ui.coc_snapshot_loader">ui.coc_snapshot_loader</a>
 
   </div>
 
@@ -19560,6 +19644,7 @@ imported by:
 imported by:
     <a href="#ui.admin_config">ui.admin_config</a>
  &#8226;   <a href="#ui.coc_export_dialog">ui.coc_export_dialog</a>
+ &#8226;   <a href="#ui.coc_snapshot_loader">ui.coc_snapshot_loader</a>
  &#8226;   <a href="#ui.collapsible_group_box">ui.collapsible_group_box</a>
  &#8226;   <a href="#ui.database_replacements">ui.database_replacements</a>
  &#8226;   <a href="#ui.database_reports">ui.database_reports</a>
@@ -19614,8 +19699,30 @@ imports:
  &#8226;   <a href="#PyQt5.QtWidgets">PyQt5.QtWidgets</a>
  &#8226;   <a href="#__future__">__future__</a>
  &#8226;   <a href="#domain.coc_preparation">domain.coc_preparation</a>
+ &#8226;   <a href="#domain.coc_report">domain.coc_report</a>
  &#8226;   <a href="#domain.part_numbers">domain.part_numbers</a>
+ &#8226;   <a href="#math">math</a>
  &#8226;   <a href="#pathlib">pathlib</a>
+ &#8226;   <a href="#ui">ui</a>
+
+  </div>
+  <div class="import">
+imported by:
+    <a href="#ilm_app.py">ilm_app.py</a>
+
+  </div>
+
+</div>
+
+<div class="node">
+  <a name="ui.coc_snapshot_loader"></a>
+  <a target="code" href="///C:/Users/Austin/Documents/Python%20Stuff/ILM%20Python%20Testing/ui/coc_snapshot_loader.py" type="text/plain"><tt>ui.coc_snapshot_loader</tt></a>
+<span class="moduletype">SourceModule</span>  <div class="import">
+imports:
+    <a href="#PyQt5.QtCore">PyQt5.QtCore</a>
+ &#8226;   <a href="#PyQt5.QtWidgets">PyQt5.QtWidgets</a>
+ &#8226;   <a href="#collections.abc">collections.abc</a>
+ &#8226;   <a href="#typing">typing</a>
  &#8226;   <a href="#ui">ui</a>
 
   </div>
@@ -20240,6 +20347,7 @@ imported by:
  &#8226;   <a href="#domain.replacements">domain.replacements</a>
  &#8226;   <a href="#domain.run_sessions">domain.run_sessions</a>
  &#8226;   <a href="#ilm_app.py">ilm_app.py</a>
+ &#8226;   <a href="#infrastructure.coc_export">infrastructure.coc_export</a>
  &#8226;   <a href="#infrastructure.database.load_metrics">infrastructure.database.load_metrics</a>
  &#8226;   <a href="#infrastructure.database.memory_repositories">infrastructure.database.memory_repositories</a>
  &#8226;   <a href="#infrastructure.database.run_sessions">infrastructure.database.run_sessions</a>
