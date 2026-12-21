@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 import math
 from pathlib import Path
@@ -13,6 +13,7 @@ from .limit_profiles import (
     normalize_switch_model,
 )
 from .models import MeasurementRecord
+from .coc_report import report_wavelengths
 from .part_numbers import infer_front_panel_channel_count
 from .replacements import ReplacementReading, analyze_replacements
 
@@ -90,6 +91,9 @@ class CocPreparationResult:
     considered_run_numbers: tuple[int, ...] = ()
     contributing_run_numbers: tuple[int, ...] = ()
     excluded_runs: tuple[Mapping[str, object], ...] = ()
+    report_wavelengths_nm: tuple[int, ...] = (1310, 1550)
+    fail_limit_override_db: float | None = None
+    original_fail_limit_db: float | None = None
 
     @property
     def eligible(self) -> bool:
@@ -103,6 +107,15 @@ class CocPreparationResult:
     @property
     def measurements(self) -> tuple[MeasurementRecord, ...]:
         return tuple(channel.record for channel in self.channels)
+
+    @property
+    def fail_limit_db(self) -> float:
+        """The single publication boundary applied to every selected reading."""
+        value = self.effective_criteria.get("fail_above_db")
+        if value not in (None, ""):
+            return float(value)
+        model = normalize_switch_model(str(self.effective_criteria.get("model") or ""))
+        return 0.8 if model == "OSX-100" else COC_FORMAL_LIMIT_DB
 
     @property
     def overridden_channels(self) -> tuple[CocPreparedChannel, ...]:
@@ -135,9 +148,23 @@ def prepare_coc(
     source_runs: Sequence[CocSourceRun] = (),
     completed_replacements: Sequence[Mapping[str, object]] = (),
     designated_spares: Sequence[int] = (),
+    report_wavelengths_nm: Sequence[int] | None = None,
+    fail_limit_override_db: float | None = None,
+    admin_authorized: bool = False,
 ) -> CocPreparationResult:
     """Prepare a COC and advisory recovery options from compatible run history."""
+    original_limit = _effective_fail_limit(base_run)
+    if fail_limit_override_db is not None:
+        if not admin_authorized:
+            raise PermissionError("Administrator mode is required to override the COC failure limit.")
+        fail_limit_override_db = float(fail_limit_override_db)
+        if not math.isfinite(fail_limit_override_db) or fail_limit_override_db <= 0:
+            raise ValueError("Enter a finite, positive COC failure limit in dB.")
+        base_run = replace(base_run, criteria={
+            **dict(base_run.criteria or {}), "fail_above_db": fail_limit_override_db,
+        })
     count = int(front_panel_channel_count)
+    wavelengths = report_wavelengths(_run_model(base_run), _run_mode(base_run), report_wavelengths_nm)
     if count < 1:
         raise ValueError("Front-panel channel count must be positive.")
     candidates = list(source_runs or compatible_runs)
@@ -172,6 +199,9 @@ def prepare_coc(
             base_run_number=base_run.run_number,
             template_capacity=45 if count <= 45 else 48,
             considered_run_numbers=(base_run.run_number,),
+            report_wavelengths_nm=wavelengths,
+            fail_limit_override_db=fail_limit_override_db,
+            original_fail_limit_db=original_limit,
         )
     accepted_sources = [base_run]
     excluded_runs = []
@@ -275,11 +305,23 @@ def prepare_coc(
             written_at_utc=selected.written_at_utc,
         )
         prepared.append(prepared_channel)
-        invalid.extend(_invalid_reading_issues(prepared_channel))
+        for replacement in completed_replacements:
+            logical = replacement.get("logical_channel", replacement.get("current_port"))
+            if str(logical) != str(logical_channel):
+                continue
+            replaced_at = _measurement_timestamp(replacement.get("recorded_at_utc"))
+            written_at = _measurement_timestamp(selected.written_at_utc)
+            if replaced_at is not None and (written_at is None or written_at <= replaced_at):
+                validation_issues.append(CocValidationIssue(
+                    "replacement_retest_required",
+                    "Channel %d requires an accepted measurement after its latest recorded replacement." % logical_channel,
+                ))
+        invalid.extend(_invalid_reading_issues(prepared_channel, wavelengths))
         failures.extend(
             _formal_failures(
                 prepared_channel,
                 _effective_fail_limit(base_run),
+                wavelengths,
             )
         )
 
@@ -288,10 +330,11 @@ def prepare_coc(
     optimization_channels = tuple(
         channel.record.channel
         for channel in prepared
-        if _is_optimization_reading(channel.record, warning_limit, fail_limit)
+        if _is_optimization_reading(channel.record, warning_limit, fail_limit, wavelengths)
     )
     recommendations = ()
-    if not missing and not invalid and not validation_issues:
+    if (fail_limit_override_db is None and len(wavelengths) == 2
+            and not missing and not invalid and not validation_issues):
         recommendations = _optimization_recommendations(
             prepared,
             accepted_sources,
@@ -314,7 +357,7 @@ def prepare_coc(
         optimization_recommendations=tuple(recommendations),
         effective_criteria=dict(base_run.criteria or {}),
         base_run_number=base_run.run_number,
-        template_capacity=45 if count <= 45 else 48,
+        template_capacity=45 if count <= 45 or len(wavelengths) == 1 else 48,
         considered_run_numbers=tuple(
             source.run_number for source in accepted_sources
         ),
@@ -322,6 +365,9 @@ def prepare_coc(
             sorted({channel.source_run_number for channel in prepared})
         ),
         excluded_runs=tuple(excluded_runs),
+        report_wavelengths_nm=wavelengths,
+        fail_limit_override_db=fail_limit_override_db,
+        original_fail_limit_db=original_limit,
     )
 
 
@@ -591,26 +637,10 @@ def _compatibility_issues(
                 )
             )
 
-    base_criteria = dict(base_run.criteria or {})
-    supplemental_criteria = dict(supplemental_run.criteria or {})
-    if bool(base_criteria) != bool(supplemental_criteria):
-        issues.append(
-            CocValidationIssue(
-                "incompatible_criteria",
-                "Both selected runs must contain compatible saved criteria.",
-            )
-        )
-    elif base_criteria and supplemental_criteria:
-        base_signature = _criteria_signature(base_criteria)
-        supplemental_signature = _criteria_signature(supplemental_criteria)
-        if base_signature != supplemental_signature:
-            issues.append(
-                CocValidationIssue(
-                    "incompatible_criteria",
-                    "The saved switch model or quality criteria differ between Run %d and Run %d."
-                    % (base_run.run_number, supplemental_run.run_number),
-                )
-            )
+    # Saved limits describe how a source run was assessed, not whether its raw
+    # measurements exist. Select the newest compatible readings first, then
+    # evaluate all of them against the report context's one criteria snapshot.
+    # Model/mode, identity, assignment and band checks above still apply.
     return tuple(issues)
 
 
@@ -626,16 +656,6 @@ def _measurement_signatures(
         )
         for record in source_run.measurements
     }
-
-
-def _criteria_signature(criteria: Mapping[str, object]) -> tuple[object, ...]:
-    warning = criteria.get("warning_above_db")
-    return (
-        normalize_switch_model(str(criteria.get("model") or "LEGACY")),
-        bool(criteria.get("warning_enabled", True)),
-        None if warning in (None, "") else float(warning),
-        float(criteria.get("fail_above_db", COC_FORMAL_LIMIT_DB)),
-    )
 
 
 def _replacement_map(
@@ -669,10 +689,15 @@ def _rounded_loss(value: float) -> float:
 
 def _invalid_reading_issues(
     channel: CocPreparedChannel,
+    wavelengths=None,
 ) -> tuple[CocValidationIssue, ...]:
     issues = []
-    for wavelength in channel.record.opm_wavelengths_nm:
-        value = channel.record.loss_for(wavelength)
+    for wavelength in wavelengths or channel.record.opm_wavelengths_nm:
+        try:
+            value = channel.record.loss_for(wavelength)
+        except (KeyError, TypeError, ValueError):
+            issues.append(CocValidationIssue("missing_selected_wavelength", "Channel %d has no usable %d nm reading." % (channel.record.channel, wavelength)))
+            continue
         if not math.isfinite(float(value)):
             issues.append(
                 CocValidationIssue(
@@ -700,10 +725,14 @@ def _invalid_reading_issues(
 def _formal_failures(
     channel: CocPreparedChannel,
     fail_limit: float = COC_FORMAL_LIMIT_DB,
+    wavelengths=None,
 ) -> tuple[CocFailure, ...]:
     failures = []
-    for wavelength in channel.record.opm_wavelengths_nm:
-        value = channel.record.loss_for(wavelength)
+    for wavelength in wavelengths or channel.record.opm_wavelengths_nm:
+        try:
+            value = channel.record.loss_for(wavelength)
+        except (KeyError, TypeError, ValueError):
+            continue
         if math.isfinite(float(value)) and _rounded_loss(value) >= fail_limit:
             failures.append(
                 CocFailure(
@@ -721,10 +750,14 @@ def _is_optimization_reading(
     record: MeasurementRecord,
     warning_limit: float | None = COC_OPTIMIZATION_LIMIT_DB,
     fail_limit: float = COC_FORMAL_LIMIT_DB,
+    wavelengths=None,
 ) -> bool:
     if warning_limit is None:
         return False
-    values = tuple(_rounded_loss(value) for value in record.ordered_losses)
+    try:
+        values = tuple(_rounded_loss(record.loss_for(value)) for value in (wavelengths or record.opm_wavelengths_nm))
+    except (KeyError, TypeError, ValueError):
+        return False
     return any(
         warning_limit < value < fail_limit
         for value in values

@@ -38,6 +38,10 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\application\\admin_session.py',
    'PYMODULE'),
+  ('application.coc_database',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\application\\coc_database.py',
+   'PYMODULE'),
   ('application.coc_workflow',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\application\\coc_workflow.py',
@@ -370,6 +374,10 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\domain\\coc_preparation.py',
    'PYMODULE'),
+  ('domain.coc_report',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\domain\\coc_report.py',
+   'PYMODULE'),
   ('domain.comparison',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\domain\\comparison.py',
@@ -481,6 +489,10 @@
   ('domain.switch_firmware',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\domain\\switch_firmware.py',
+   'PYMODULE'),
+  ('domain.switch_metadata',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\domain\\switch_metadata.py',
    'PYMODULE'),
   ('domain.timing',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
@@ -1650,6 +1662,10 @@
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\ui\\coc_export_dialog.py',
    'PYMODULE'),
+  ('ui.coc_snapshot_loader',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\ui\\coc_snapshot_loader.py',
+   'PYMODULE'),
   ('ui.collapsible_group_box',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\ui\\collapsible_group_box.py',
@@ -1689,6 +1705,10 @@
   ('ui.reading_history',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
    'Testing\\ui\\reading_history.py',
+   'PYMODULE'),
+  ('ui.reading_table',
+   'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '
+   'Testing\\ui\\reading_table.py',
    'PYMODULE'),
   ('ui.red_light_test',
    'C:\\Users\\Austin\\Documents\\Python Stuff\\ILM Python '

@@ -176,7 +176,10 @@ class MainWindowTests(unittest.TestCase):
         support_logger.shutdown.assert_called_once_with()
 
     def test_database_indicator_warms_in_background_and_click_rechecks(self):
+        from infrastructure.database.preflight import DatabaseConnectivityResult
+
         tasks = []
+        connectivity_probe = MagicMock(return_value=DatabaseConnectivityResult(True))
         results = [
             DatabasePreflightResult(
                 True,
@@ -205,6 +208,7 @@ class MainWindowTests(unittest.TestCase):
             database_settings=DatabaseSettings(server="tcp:SERVER,49172"),
             database_health_probe=probe,
             database_health_task_runner=tasks.append,
+            database_connectivity_probe=connectivity_probe,
         )
         try:
             QApplication.processEvents()
@@ -223,6 +227,11 @@ class MainWindowTests(unittest.TestCase):
                 "tcp:SERVER,49172",
                 window.database_status_indicator.toolTip(),
             )
+
+            window.database_health_monitor.request_check("periodic")
+            tasks.pop(0)()
+            connectivity_probe.assert_called_once_with()
+            self.assertEqual(window.database_status_indicator.text(), "Database: Ready")
 
             window.database_status_indicator.click()
             self.assertEqual(len(tasks), 1)
@@ -3410,6 +3419,9 @@ class MainWindowTests(unittest.TestCase):
             recorder.save.assert_called()
             self.assertEqual(worker_calls, ["write"])
             window.scroll_to_channel.assert_called_once_with(7)
+            self.assertEqual(window.table.item(0, 1).text(), "1.2000")
+            self.assertEqual(window.table.item(0, 2).text(), "1.3000")
+            self.assertEqual(window.table.item(0, 3).text(), "Pass")
         finally:
             window.close()
 

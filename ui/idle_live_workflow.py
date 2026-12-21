@@ -46,6 +46,7 @@ class IdleLiveWorkflowMixin:
     def _idle_can_run(self):
         return bool(
             not self._idle_closing and not self._idle_remote_pending
+            and self._hardware_start_intent is None
             and not self._idle_foreground_depth and not self._idle_action_pending
             and not self._operator_session_busy()
             and self.hardware_connection_manager.measurement_ready

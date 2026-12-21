@@ -58,6 +58,7 @@ def build_database_primary_workflow(
         support_logger=support_logger,
         database_settings=settings,
         health_check=lambda: diagnostics.check(settings, record_event=False),
+        connectivity_check=lambda: diagnostics.check_connectivity(settings),
     )
 
 

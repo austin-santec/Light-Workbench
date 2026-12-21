@@ -40,9 +40,25 @@ Tools/Run information Switch Firmware dialog distinguishes a current connection
 observation from the loaded run's historical snapshot and labels SCPI identity
 firmware separately. Its Refresh never saves to the database. Optional fw reads
 are serialized by the hardware manager and nonblocking for testing on failure;
-fresh observations are saved by new-run switch identity resolution. Generation
+connection-bound observations are saved by new-run switch identity resolution,
+retaining their original query timestamp. Successful observations and failed
+attempts are reused for the same verified context; reconnect/verification,
+confirmed physical-serial changes and explicit refresh invalidate reuse. Generation
 and setup binding prevent late results from starting another unit or updating a
 historical switch. No credentials or Admin Mode are involved in reading firmware.
+`domain/switch_metadata.py` carries independent band/fw results from one
+connection-metadata read. The adapter shares one freshly queried IP within that
+operation; the manager holds one exclusive switch lease and publishes both
+results only after release. Later save-time checks and routes obtain fresh IPs.
+Automatic connection notifications coalesce into one collection request.
+
+Start Run makes local validation and operator choices before requesting CLI
+work. The confirmed start intent is retained across asynchronous checks;
+unchanged setup resumes without replaying dialogs. Clear/load/reconnect and
+setup/reference/configuration changes cancel obsolete intent. A final pure
+preflight rechecks current readiness/reference state before any run creation
+or acquisition. Band evidence remains fresh at each acquisition start and each
+measurement save attempt; firmware reuse cannot authorize a band.
 
 The desktop composition and main window remain centered in `ilm_app.py`, with
 supporting application, domain, hardware, infrastructure, and UI packages.
@@ -107,6 +123,12 @@ live in `infrastructure/`. Hardware adapters publish structured events but do
 not know where logs are stored. UI code starts semantic events and exposes
 status/export actions. Logging is best effort and may never become a hardware,
 measurement, or persistence dependency.
+The logging worker retains the active append handle and flushes each event.
+It owns export flush barriers and final close; bounded shutdown leaves an
+in-flight write with its owner until queued work drains. File rotation/date/
+identity changes and fallback replace the retained handle. Status derives total
+size and its over-limit flag from one scan. See SUPPORT_LOGGING for durability,
+fallback and export-failure limits.
 
 `application/hardware_planning.py` contains the pure channel-selection rules
 for hardware runs. It converts UI selections into a `HardwareRunPlan` before
@@ -275,7 +297,7 @@ expose a manual count override.
 
 `domain/coc_preparation.py` owns the report-publication boundary. It projects
 all compatible persisted runs into one effective measurement set, selecting
-the newest valid reading for each logical channel by written UTC time, attempt
+the newest saved reading for each logical channel by written UTC time, attempt
 number, and measurement ID. Legacy file records use deterministic run/attempt
 order when timestamps are unavailable. The projection preserves whole
 two-wavelength samples and provenance, validates physical-port changes against
@@ -285,8 +307,31 @@ recommendations when the selected profile enables them. It validates the
 approved COC combinations: OSX-100 SM (1310/1550), OSX-100 MM (850/1300),
 and OSX-150 SM (1310/1550). OSX-150 MM remains unsupported. It has no Qt,
 filesystem, workbook, or hardware dependency.
-For a count above 48, the matching 48-channel COC template is extended in the
-generated workbook; the source template remains unchanged.
+OSX-150 SM also supports explicit 1310-only and 1550-only reports. These select
+the newest whole saved pair before validating the requested wavelength; the
+acquisition workflow and default two-wavelength status are unchanged. Generated
+workbooks repeat headers, logos, and formatting on 45-channel pages (288
+channels require seven pages), without editing the source templates.
+Historical numeric criteria differences do not exclude raw COC measurements.
+The newest readings are assessed uniformly against the report context's saved
+criteria; database exports use the latest eligible context. The preview names
+this context and failure boundary, and output-copy limit headers and provenance
+match it. Source criteria remain immutable. Identity, assignment, band,
+model/mode, mapping and post-replacement verification checks remain enforced.
+Prepare COC exposes a session-only failure-limit override only in Admin Mode.
+The dialog defaults to the saved limit with override unchecked. Application
+and domain preparation enforce admin authorization and finite positive input;
+the controller checks authorization again at the final export boundary. A copy
+of the report criteria carries the override, preserving source runs and global
+configuration. Preview, validation, workbook headers and provenance use the
+same value. The audit includes source/effective criteria and original/override
+limits, operator and UTC timestamp. This export-only path omits replacement
+optimization recommendations and preserves all other COC qualification checks.
+Large export provenance is stored as lossless, chunked JSON in a hidden
+`COC Provenance` worksheet, with a short document-description pointer. It must
+not be placed in full in document properties, where Excel may require recovery
+and truncate it. This audit sheet does not add report pages. Verify normal
+Excel loading without recovery as well as workbook/PDF round trips.
 COC preparation is operator-initiated only: the main window's explicit
 Write COC... button and File-menu action call the validated workflow. Run
 completion, manual stop, failure, and worker cleanup do not offer or prepare a
@@ -304,10 +349,18 @@ COC workflow.
 
 `application/coc_workflow.py` loads candidate runs through repository
 interfaces and hydrates JSON-only physical-port and criteria details. The
-`ui/coc_export_dialog.py` dialog selects only a context run and presents the
-automatically calculated all-history projection; it does not expose a manual
-supplemental-run picker. Neither layer edits source measurements or creates a
-synthetic combined run.
+`ui/coc_export_dialog.py` dialog presents the projection and report-wavelength
+selection without a manual supplemental-run picker. For database data,
+`application/coc_database.py` reads all unit runs fresh in a bounded serializable
+read session, chooses the latest eligible run in the current assignment as
+metadata context, and retains each source's actual hardware identity. It does
+not inherit the displayed historical run's cutoff or cached projection.
+`ui/coc_snapshot_loader.py` runs those reads off the GUI thread in a bounded
+modal progress dialog. Confirmation and final export recheck a stable source
+fingerprint; changes require review, and read failures block export. The
+historical table remains unchanged. Legacy file review retains its context
+selector and existing file-backed source behavior. Neither layer edits source
+measurements or creates a synthetic combined run.
 
 `infrastructure/run_repository.py` is the legacy-file boundary for CSV/JSON
 run loading, explicit file persistence, and numbered-run lookup. New hardware
@@ -329,8 +382,13 @@ creates a new context and therefore observes current database state.
 
 `application/database_health_monitor.py` owns the advisory database-health
 lifecycle. After the main window is ready it runs a short-lived schema
-preflight outside the Qt GUI thread, repeats approximately once per minute,
-and publishes immutable disabled/checking/ready/unavailable snapshots. The
+preflight outside the Qt GUI thread. Manual rechecks also perform full preflight;
+approximately once per minute, routine checks confirm the configured database
+identity without reading migrations/history. After a failure, successful
+connectivity is followed by full verification before Ready can return. Immutable
+disabled/checking/ready/unavailable snapshots track connectivity and last schema
+verification independently; known schema failures remain visible and successful
+ordinary operations do not establish schema compatibility. The
 compact top-row control in `ui/database_status.py` renders those snapshots and
 allows a manual recheck. Every probe closes its connection, may warm normal
 ODBC pooling, and never replaces the authoritative preflight performed by a
@@ -554,6 +612,18 @@ analysis/replacement/run-information area. This is a presentation-only
 arrangement; the existing widgets and workflow callbacks remain the source of
 behavior.
 
+`ui/reading_table.py` owns in-place publication of readings-table cells and
+same-run view state. Repeated provisional samples refresh only the already
+rendered pending row; they do not rebuild accepted rows, reclassify all channels,
+or resize columns. Channel transitions may change filtered membership and use a
+full refresh, as do saves, loads, filter/comparison changes and other accepted-
+data updates. Full refreshes reuse existing cells, preserve visible selection by
+logical channel and scroll position for the same run, and resize columns only
+when displayed text or structure changes. Pending values remain placeholders;
+temporary measurements are shown in Current Readings and become accepted table
+values only through the existing save workflow. Clear Workspace resets the
+presenter's run/row bindings. This layer performs no hardware or database I/O.
+
 `File > Clear Workspace...` is an in-memory unload boundary. It resets the
 loaded run context, setup form, pending reading state, table, comparison,
 analysis, and run-specific controls to their startup presentation without
@@ -656,6 +726,27 @@ interfaces so domain reporting does not execute SQL or parse file layouts.
   (displayed as Voided). Its rows and analysis history remain visible, but it
   cannot contribute to later effective calculations.
 - Existing run formats should remain readable when storage changes.
+
+## Managed Windows deployment
+
+`tools/updater/` owns the standalone PowerShell/Windows Forms installer and
+updater, outside the Qt application. Its UI runs checking/copying/extraction in
+an independent PowerShell runspace, publishes progress, and waits for completion
+before closing. It never connects to hardware or SQL Server. The managed per-user
+root is `%LOCALAPPDATA%\Programs\LightWorkbench`, with Application, Previous and
+an independently installed Updater. Settings/logs at the existing application
+locations remain outside deployment ownership. Source/release metadata describes
+package compatibility, not tested database availability or operator acceptance.
+
+`build_windows.ps1` copies bootstrap tooling and writes an exact file inventory
+with a unique build identity through `tools/release_metadata.py`. Verification
+rejects changed payloads. `package_release.ps1` emits the application ZIP, matching
+release sidecar and portable installer ZIP; `package_updater.ps1` can produce
+the bootstrap alone. The updater validates a local copy before replacing the
+whole Application folder, journals the folder switch and snapshots the two
+managed shortcuts for recovery. One previous application is retained. No database
+migrations or prerequisite installers run automatically. See TESTING_AND_RELEASE
+and README_INSTALL for publishing and qualification, including engine upgrades.
 
 ## Refactoring strategy
 

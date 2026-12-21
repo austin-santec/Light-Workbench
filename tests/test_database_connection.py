@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import MagicMock
 
 from config.database_config import DatabaseSettings
 from infrastructure.database.connection import (
@@ -66,6 +67,24 @@ class _SessionConnection:
 
 
 class DatabaseConnectionTests(unittest.TestCase):
+    def test_coc_read_scope_restores_isolation_and_never_commits(self):
+        for fail in (False, True):
+            with self.subTest(fail=fail):
+                connection = MagicMock()
+                factory = DatabaseConnectionFactory(DatabaseSettings(), connector=lambda *args, **kwargs: connection)
+                try:
+                    with factory.coc_read_session():
+                        with factory.transaction():
+                            if fail:
+                                raise ValueError("read failed")
+                except ValueError:
+                    self.assertTrue(fail)
+                commands = [call.args[0] for call in connection.cursor.return_value.execute.call_args_list]
+                self.assertEqual(commands, ["SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"])
+                connection.commit.assert_not_called()
+                connection.close.assert_called_once_with()
+                self.assertGreaterEqual(connection.rollback.call_count, 1)
+
     def test_connection_string_uses_windows_auth_without_credentials(self):
         value = build_windows_connection_string(
             r"localhost\SQLEXPRESS",

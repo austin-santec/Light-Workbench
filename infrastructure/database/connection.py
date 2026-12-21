@@ -321,6 +321,35 @@ class DatabaseConnectionFactory:
                     raise cleanup_error
 
     @contextmanager
+    def coc_read_session(self) -> Iterator[Any]:
+        """Keep multi-query COC inputs coherent, releasing locks before UI/export."""
+        with self.read_session() as connection:
+            cursor = connection.cursor()
+            self._set_command_timeout(cursor)
+            try:
+                cursor.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+            finally:
+                cursor.close()
+            failed = False
+            try:
+                yield connection
+            except BaseException:
+                failed = True
+                raise
+            finally:
+                try:
+                    connection.rollback()
+                    cursor = connection.cursor()
+                    self._set_command_timeout(cursor)
+                    try:
+                        cursor.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                    finally:
+                        cursor.close()
+                except Exception:
+                    if not failed:
+                        raise
+
+    @contextmanager
     def transaction(self) -> Iterator[Any]:
         """Yield one parameterized-command cursor and commit atomically."""
         active = self._active_read_session()

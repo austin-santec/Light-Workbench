@@ -5,6 +5,7 @@ import threading
 import unittest
 from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
+from contextlib import ExitStack
 from pathlib import Path
 
 from application.support_logging import SupportLoggingService, TraceEventFanout
@@ -59,16 +60,190 @@ class BlockingWriter(CapturingWriter):
         super().write(payload)
 
 
+class TrackedLogStream:
+    def __init__(self, stream):
+        self.stream = stream
+        self.flush_count = 0
+        self.fail_write = False
+        self.fail_flush = False
+
+    def fileno(self):
+        return self.stream.fileno()
+
+    def write(self, value):
+        if self.fail_write:
+            raise OSError("write failed")
+        return self.stream.write(value)
+
+    def flush(self):
+        self.flush_count += 1
+        if self.fail_flush:
+            raise OSError("flush failed")
+        self.stream.flush()
+
+    def close(self):
+        self.stream.close()
+
+    @property
+    def closed(self):
+        return self.stream.closed
+
+
+class PersistentWriterTests(unittest.TestCase):
+    def writer(self, resources, directory, **kwargs):
+        writer = SupportLogWriter(Path(directory) / "logs", Path(directory) / "fallback", **kwargs)
+        resources.callback(writer.close)
+        original_open = Path.open
+        self.streams = []
+
+        def open_path(path, mode="r", *args, **options):
+            stream = original_open(path, mode, *args, **options)
+            if mode == "a" and path.suffix == ".jsonl":
+                stream = TrackedLogStream(stream)
+                self.streams.append(stream)
+            return stream
+
+        resources.enter_context(patch.object(Path, "open", open_path))
+        return writer
+
+    def test_same_file_opens_once_and_every_event_is_immediately_readable(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
+            writer = self.writer(resources, directory)
+            for index in range(5):
+                writer.write({"event": "sample", "raw_power_dbm": -0.1234, "index": index})
+                rows = [json.loads(line) for line in writer.active_path.read_text(encoding="utf-8").splitlines()]
+                self.assertEqual([row["index"] for row in rows], list(range(index + 1)))
+                self.assertEqual(rows[-1]["raw_power_dbm"], -0.1234)
+            self.assertEqual(len(self.streams), 1)
+            self.assertEqual(self.streams[0].flush_count, 5)
+            self.assertFalse(self.streams[0].closed)
+            writer.flush()
+            self.assertEqual(self.streams[0].flush_count, 6)
+            writer.close()
+            writer.close()
+            self.assertTrue(self.streams[0].closed)
+
+    def test_rotation_and_midnight_close_previous_handles_before_compression(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
+            clock = MutableClock(datetime(2026, 12, 4, 23, 59, tzinfo=timezone.utc))
+            writer = self.writer(resources, directory, now=clock, max_file_bytes=40, compression_after_days=0)
+            writer.write({"event": "first", "details": "x" * 50})
+            first = writer.active_path
+            writer.write({"event": "second", "details": "x" * 50})
+            second = writer.active_path
+            self.assertNotEqual(first, second)
+            self.assertTrue(self.streams[0].closed)
+            clock.value += timedelta(days=1)
+            writer.write({"event": "third"})
+            self.assertTrue(self.streams[1].closed)
+            self.assertEqual(len(self.streams), 3)
+            self.assertFalse(self.streams[2].closed)
+            for path, event in ((first, "first"), (second, "second")):
+                with gzip.open(path.with_suffix(".jsonl.gz"), "rt", encoding="utf-8") as stream:
+                    self.assertEqual(json.loads(stream.read())["event"], event)
+
+    def test_write_and_flush_failures_close_primary_and_retain_failed_event(self):
+        for failure in ("write", "flush"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
+                writer = self.writer(resources, directory)
+                writer.write({"event": "before"})
+                setattr(self.streams[0], "fail_" + failure, True)
+                writer.write({"event": "failed"})
+                self.assertTrue(self.streams[0].closed)
+                self.assertTrue(writer.fallback_active)
+                self.assertEqual(writer.memory_events[-1]["event"], "failed")
+                writer.write({"event": "after"})
+                self.assertEqual(json.loads(writer.active_path.read_text())["event"], "after")
+                self.assertEqual(len(self.streams), 2)
+
+    def test_path_failure_closes_existing_handle_before_fallback(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
+            writer = self.writer(resources, directory)
+            writer.write({"event": "before"})
+            with patch.object(writer, "_path_for_write", side_effect=OSError("disk unavailable")):
+                writer.write({"event": "failed"})
+            self.assertTrue(self.streams[0].closed)
+            self.assertTrue(writer.fallback_active)
+            writer.write({"event": "after"})
+            self.assertEqual(writer.active_root, Path(directory) / "fallback")
+
+    def test_explicit_flush_failure_closes_handle_and_changes_destination(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
+            writer = self.writer(resources, directory)
+            writer.write({"event": "before"})
+            self.streams[0].fail_flush = True
+            writer.flush()
+            self.assertTrue(self.streams[0].closed)
+            self.assertTrue(writer.fallback_active)
+            self.assertIn("flush failed", writer.last_error)
+            writer.write({"event": "after"})
+            self.assertEqual(writer.active_root, Path(directory) / "fallback")
+
+    def test_open_failure_during_rotation_closes_previous_handle(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
+            writer = self.writer(resources, directory)
+            writer.write({"event": "before"})
+            previous = writer.active_path
+            original_open = Path.open
+
+            def open_path(path, mode="r", *args, **options):
+                if mode == "a" and path.suffix == ".jsonl" and path.parent == previous.parent and path != previous:
+                    raise OSError("Cannot open rotated log")
+                return original_open(path, mode, *args, **options)
+
+            writer.max_file_bytes = 1
+            with patch.object(Path, "open", open_path):
+                writer.write({"event": "failed-rotation"})
+            self.assertTrue(self.streams[0].closed)
+            self.assertEqual(writer.memory_events[-1]["event"], "failed-rotation")
+            writer.write({"event": "fallback"})
+            self.assertEqual(writer.active_root, Path(directory) / "fallback")
+
+    def test_close_failure_is_reported_without_reopening_or_raising(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
+            writer = self.writer(resources, directory)
+            writer.write({"event": "before"})
+            stream = self.streams[0]
+
+            def fail_close():
+                stream.stream.close()
+                raise OSError("close failed")
+
+            with patch.object(stream, "close", side_effect=fail_close):
+                writer.close()
+            self.assertTrue(stream.closed)
+            self.assertIn("close failed", writer.last_error)
+            writer.write({"event": "after-close"})
+            self.assertEqual(len(self.streams), 1)
+
+    def test_fallback_failure_closes_handle_and_retains_bounded_memory_events(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
+            writer = self.writer(resources, directory, memory_capacity=2)
+            writer.write({"event": "primary"})
+            self.streams[0].fail_write = True
+            writer.write({"event": "failed-primary"})
+            writer.write({"event": "fallback"})
+            self.streams[1].fail_write = True
+            writer.write({"event": "failed-fallback"})
+            writer.write({"event": "memory"})
+            self.assertIsNone(writer.active_root)
+            self.assertTrue(all(stream.closed for stream in self.streams))
+            self.assertEqual([event["event"] for event in writer.memory_events],
+                             ["failed-fallback", "memory"])
+
+
 class SupportLogWriterTests(unittest.TestCase):
     def test_daily_jsonl_appends_multiple_sessions_and_has_valid_lines(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
             root = Path(directory) / "logs"
             fallback = Path(directory) / "fallback"
             clock = MutableClock(datetime(2026, 10, 2, 12, tzinfo=timezone.utc))
             first = SupportLogWriter(root, fallback, now=clock)
+            resources.callback(first.close)
             first.write({"event": "first", "value": 1})
             first.close()
             second = SupportLogWriter(root, fallback, now=clock)
+            resources.callback(second.close)
             second.write({"event": "second", "value": 2})
 
             path = root / "light-workbench-2026-10-02.jsonl"
@@ -76,7 +251,7 @@ class SupportLogWriterTests(unittest.TestCase):
             self.assertEqual([item["event"] for item in payloads], ["first", "second"])
 
     def test_midnight_and_size_rollover(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
             clock = MutableClock(datetime(2026, 10, 2, 23, 59, tzinfo=timezone.utc))
             writer = SupportLogWriter(
                 Path(directory) / "logs",
@@ -84,6 +259,7 @@ class SupportLogWriterTests(unittest.TestCase):
                 now=clock,
                 max_file_bytes=40,
             )
+            resources.callback(writer.close)
             writer.write({"event": "a", "details": "x" * 50})
             writer.write({"event": "b", "details": "x" * 50})
             self.assertTrue(writer.active_path.name.endswith("part02.jsonl"))
@@ -95,7 +271,7 @@ class SupportLogWriterTests(unittest.TestCase):
             )
 
     def test_retention_compression_total_limit_and_unrelated_file_safety(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
             root = Path(directory) / "logs"
             root.mkdir()
             unrelated = root / "operator-notes.txt"
@@ -113,6 +289,7 @@ class SupportLogWriterTests(unittest.TestCase):
                 now=clock,
                 max_total_bytes=50,
             )
+            resources.callback(writer.close)
 
             self.assertTrue(expired.exists() or expired.with_suffix(".jsonl.gz").exists())
             self.assertTrue(
@@ -125,7 +302,7 @@ class SupportLogWriterTests(unittest.TestCase):
             self.assertGreater(writer.total_size_bytes, 50)
 
     def test_retention_keeps_logs_indefinitely(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
             root = Path(directory) / "logs"
             root.mkdir()
             boundary = root / "light-workbench-2026-09-02.jsonl"
@@ -142,7 +319,7 @@ class SupportLogWriterTests(unittest.TestCase):
             self.assertTrue(old.exists())
 
     def test_over_size_limit_is_reported_without_deleting_logs(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
             root = Path(directory) / "logs"
             root.mkdir()
             old = root / "light-workbench-2026-09-01.jsonl"
@@ -154,12 +331,13 @@ class SupportLogWriterTests(unittest.TestCase):
                 max_total_bytes=10,
                 compression_after_days=9999,
             )
+            resources.callback(writer.close)
             self.assertTrue(writer.over_size_limit)
             self.assertEqual(writer.total_size_bytes, 20)
             self.assertTrue(old.exists())
 
     def test_inactive_log_older_than_seven_days_is_gzip_compressed(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
             root = Path(directory) / "logs"
             root.mkdir()
             source = root / "light-workbench-2026-09-24.jsonl"
@@ -176,30 +354,32 @@ class SupportLogWriterTests(unittest.TestCase):
                 self.assertEqual(stream.read(), '{"event":"old"}\n')
 
     def test_active_file_is_never_removed_by_total_size_cleanup(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
             writer = SupportLogWriter(
                 Path(directory) / "logs",
                 Path(directory) / "fallback",
                 max_total_bytes=1,
             )
+            resources.callback(writer.close)
             writer.write({"event": "active", "details": "large"})
             active = writer.active_path
             writer._run_maintenance()
             self.assertTrue(active.exists())
 
     def test_unwritable_preferred_root_uses_fallback(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
             preferred = Path(directory) / "not-a-directory"
             preferred.write_text("file")
             fallback = Path(directory) / "fallback"
             writer = SupportLogWriter(preferred, fallback)
+            resources.callback(writer.close)
             writer.write({"event": "fallback"})
             self.assertTrue(writer.fallback_active)
             self.assertEqual(writer.active_root, fallback)
             self.assertTrue(writer.active_path.is_file())
 
     def test_both_unavailable_uses_bounded_memory_buffer(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
             preferred = Path(directory) / "preferred-file"
             fallback = Path(directory) / "fallback-file"
             preferred.write_text("file")
@@ -209,6 +389,7 @@ class SupportLogWriterTests(unittest.TestCase):
                 fallback,
                 memory_capacity=2,
             )
+            resources.callback(writer.close)
             for index in range(3):
                 writer.write({"event": "memory", "status": index})
             self.assertIsNone(writer.active_root)
@@ -216,9 +397,10 @@ class SupportLogWriterTests(unittest.TestCase):
             self.assertTrue(writer.last_error)
 
     def test_runtime_disk_failure_switches_to_fallback_without_raising(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
             fallback = Path(directory) / "fallback"
             writer = SupportLogWriter(Path(directory) / "logs", fallback)
+            resources.callback(writer.close)
             with patch.object(writer, "_path_for_write", side_effect=OSError("disk full")):
                 writer.write({"event": "failed-primary"})
             self.assertTrue(writer.fallback_active)
@@ -294,6 +476,104 @@ class SupportLogWriterTests(unittest.TestCase):
 
 
 class SupportLoggingServiceTests(unittest.TestCase):
+    def test_status_scans_once_and_detects_external_deletion(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
+            writer = SupportLogWriter(
+                Path(directory) / "logs", Path(directory) / "fallback",
+                max_total_bytes=10, compression_after_days=9999,
+            )
+            service = SupportLoggingService(writer)
+            resources.callback(service.shutdown)
+            inactive = writer.active_root / "light-workbench-2020-01-01.jsonl"
+            inactive.write_bytes(b"x" * 20)
+            with patch.object(writer, "managed_files", wraps=writer.managed_files) as scan:
+                status = service.status()
+                scan.assert_called_once_with()
+                self.assertEqual(status.total_size_bytes, 20)
+                self.assertTrue(status.over_size_limit)
+                self.assertEqual(status.max_total_bytes, 10)
+                inactive.unlink()
+                scan.reset_mock()
+                status = service.status()
+                scan.assert_called_once_with()
+                self.assertEqual(status.total_size_bytes, 0)
+                self.assertFalse(status.over_size_limit)
+
+    def test_writer_write_flush_and_close_stay_on_logging_thread(self):
+        class ThreadWriter(CapturingWriter):
+            def __init__(self):
+                super().__init__()
+                self.calls = []
+
+            def write(self, payload):
+                self.calls.append(("write", threading.get_ident()))
+                super().write(payload)
+
+            def flush(self):
+                self.calls.append(("flush", threading.get_ident()))
+
+            def close(self):
+                self.calls.append(("close", threading.get_ident()))
+                super().close()
+
+        writer = ThreadWriter()
+        service = SupportLoggingService(writer)
+        self.addCleanup(service.shutdown)
+        service.record("application", "test")
+        self.assertTrue(service.flush())
+        service.shutdown()
+        self.assertTrue(writer.closed)
+        self.assertEqual({thread for _, thread in writer.calls}, {service._listener.ident})
+        self.assertNotEqual(service._listener.ident, threading.get_ident())
+        self.assertEqual(writer.calls[-1][0], "close")
+
+    def test_failed_flush_is_reported_to_export_caller_without_raising(self):
+        class FailedFlushWriter(CapturingWriter):
+            def flush(self):
+                return False
+
+        writer = FailedFlushWriter()
+        service = SupportLoggingService(writer)
+        self.addCleanup(service.shutdown)
+        service.record("application", "before-export")
+        self.assertFalse(service.flush())
+        self.assertEqual(writer.events[0]["event"], "before-export")
+
+    def test_flush_exception_is_reported_without_killing_listener(self):
+        writer = CapturingWriter()
+        service = SupportLoggingService(writer)
+        self.addCleanup(service.shutdown)
+        with patch.object(writer, "flush", side_effect=OSError("disk unavailable")):
+            self.assertFalse(service.flush())
+        self.assertTrue(service.flush())
+
+    def test_bounded_shutdown_defers_close_until_blocked_write_drains(self):
+        class HeldWriter(BlockingWriter):
+            def write(self, payload):
+                self.entered.set()
+                self.release.wait()
+                CapturingWriter.write(self, payload)
+
+        writer = HeldWriter()
+        service = SupportLoggingService(writer, queue_capacity=1)
+        self.addCleanup(service.shutdown)
+        self.addCleanup(writer.release.set)
+        service.record("application", "blocked")
+        self.assertTrue(writer.entered.wait(1))
+        service.record("application", "queued")
+        try:
+            service.shutdown(timeout=0.01)
+            self.assertFalse(writer.closed)
+            self.assertTrue(service._listener.is_alive())
+        finally:
+            writer.release.set()
+            service._listener.join(1)
+        self.assertFalse(service._listener.is_alive())
+        self.assertTrue(writer.closed)
+        self.assertEqual([event["event"] for event in writer.events if event["event"] != "logging.events_dropped"],
+                         ["blocked", "queued"])
+        self.assertIn("logging.events_dropped", [event["event"] for event in writer.events])
+
     def test_schema_timestamps_identifiers_and_clean_shutdown_flush(self):
         writer = CapturingWriter()
         service = SupportLoggingService(writer, app_instance_id="app-1")

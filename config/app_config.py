@@ -13,6 +13,10 @@ DEFAULT_PART_LOOKUP_PARENT = Path(r"U:\Product Log\Units-COCs-Param Files")
 DEFAULT_PART_LOOKUP_ROOT = DEFAULT_PART_LOOKUP_PARENT / "OSX-150"
 COC_TEMPLATE_45_FILENAME = "OSX-150 Single Mode COC Template 2 (45max).xlsx"
 COC_TEMPLATE_48_FILENAME = "OSX-150 Single Mode COC Template 1 (48max).xlsx"
+COC_SINGLE_WAVELENGTH_FILENAMES = {
+    1310: "OSX-150 Single Mode COC Template 2 (45max) (1310only).xlsx",
+    1550: "OSX-150 Single Mode COC Template 2 (45max) (1550only).xlsx",
+}
 # The bundled COC catalog is keyed by switch model, wavelength mode, and
 # report capacity.  The legacy constants above remain OSX-150 SM aliases.
 COC_TEMPLATE_PROFILE_FILENAMES = {

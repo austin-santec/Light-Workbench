@@ -154,6 +154,14 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Check Dependencies.cmd") `
     -Destination (Join-Path $distributionPath "Check Dependencies.cmd") -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "ILM_READING_GUIDE.html") `
     -Destination (Join-Path $distributionPath "ILM_READING_GUIDE.html") -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Install or Update Light Workbench.cmd") `
+    -Destination $distributionPath -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot "tools\updater") `
+    -Destination (Join-Path $distributionPath 'Updater') -Recurse -Force
+
+& $selectedPython.Path -B (Join-Path $PSScriptRoot 'tools\release_metadata.py') `
+    build --distribution $distributionPath
+if ($LASTEXITCODE -ne 0) { throw 'Build identity generation failed.' }
 
 & (Join-Path $PSScriptRoot "verify_release.ps1") `
     -DistributionPath $distributionPath `

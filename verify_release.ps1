@@ -1,6 +1,7 @@
 param(
     [string]$DistributionPath = (Join-Path $PSScriptRoot "dist\LightWorkbench"),
-    [string]$PythonExecutable
+    [string]$PythonExecutable,
+    [switch]$PassThru
 )
 
 $ErrorActionPreference = "Stop"
@@ -13,7 +14,11 @@ $requiredFiles = @(
     "LightWorkbench.exe",
     "README_INSTALL.txt",
     "Check Dependencies.cmd",
-    "ILM_READING_GUIDE.html"
+    "ILM_READING_GUIDE.html",
+    'Install or Update Light Workbench.cmd',
+    'Updater\Updater.Core.ps1',
+    'Updater\Update-LightWorkbench.ps1',
+    'release-build.json'
 )
 
 foreach ($fileName in $requiredFiles) {
@@ -102,13 +107,19 @@ if ($null -eq $verificationPython) {
 
 & $verificationPython $migrationVerifier `
     --source-directory $sourceMigrationDirectory `
-    --packaged-directory $packagedMigrationDirectory
+    --packaged-directory $packagedMigrationDirectory | Out-Host
 $migrationVerificationExitCode = $LASTEXITCODE
 if ($migrationVerificationExitCode -ne 0) {
     throw "Packaged SQL migration integrity verification failed."
 }
 
+& $verificationPython -B (Join-Path $PSScriptRoot 'tools\release_metadata.py') `
+    verify --distribution $DistributionPath | Out-Host
+if ($LASTEXITCODE -ne 0) { throw 'Release build identity/integrity verification failed.' }
+
 $requiredTemplates = @(
+    "OSX-150 Single Mode COC Template 2 (45max) (1310only).xlsx",
+    "OSX-150 Single Mode COC Template 2 (45max) (1550only).xlsx",
     "OSX-150 Single Mode COC Template 2 (45max).xlsx",
     "OSX-150 Single Mode COC Template 1 (48max).xlsx",
     "OSX-100 Single Mode COC Template 2 (45max).xlsx",
@@ -132,3 +143,6 @@ if ($executable.Length -le 0) {
 Write-Host "Release layout verified: $DistributionPath"
 Write-Host "Executable size: $($executable.Length) bytes"
 Write-Host "No conflicting application-local Visual C++ runtime DLLs were found."
+if ($PassThru) {
+    [pscustomobject]@{ PythonExecutable = $verificationPython }
+}

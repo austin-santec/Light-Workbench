@@ -82,6 +82,26 @@ class DatabaseStatusIndicator(QToolButton):
             lines.append("Database: %s" % self._database[:160])
         if snapshot.checked_at_utc is not None:
             lines.append("Last checked: %s" % self._timestamp(snapshot.checked_at_utc))
+        if snapshot.connectivity_checked_at_utc is not None:
+            lines.append(
+                "Last connectivity check: %s (%s)"
+                % (
+                    self._timestamp(snapshot.connectivity_checked_at_utc),
+                    "reachable" if snapshot.connected else "unavailable",
+                )
+            )
+        if snapshot.schema_checked_at_utc is not None:
+            lines.append(
+                "Last full schema verification: %s (%s)"
+                % (
+                    self._timestamp(snapshot.schema_checked_at_utc),
+                    "compatible" if snapshot.schema_ready else "failed",
+                )
+            )
+        else:
+            lines.append("Full schema verification: not yet completed.")
+        if snapshot.schema_message:
+            lines.append("Schema issue: %s" % snapshot.schema_message[:300])
         if snapshot.last_success_at_utc is not None:
             lines.append(
                 "Last successful check: %s"
@@ -96,7 +116,7 @@ class DatabaseStatusIndicator(QToolButton):
                 else "unknown"
             )
             lines.append(
-                "Schema: %s (expected %d)"
+                "Schema at last full verification: %s (expected %d)"
                 % (current, snapshot.expected_schema_version)
             )
         if snapshot.error_category:
@@ -104,6 +124,7 @@ class DatabaseStatusIndicator(QToolButton):
         if snapshot.message:
             lines.append("Status: %s" % snapshot.message[:300])
         lines.append("Click to check again. No permanent connection is held.")
+        lines.append("Routine connectivity checks do not revalidate schema compatibility.")
         return "\n".join(lines)
 
     @staticmethod

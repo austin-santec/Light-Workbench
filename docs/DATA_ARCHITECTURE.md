@@ -25,7 +25,11 @@ represents one switch test of that unit.
 
 Physical-switch CLI firmware belongs to `SWITCHES.cli_firmware_json`, independent
 of main-board assignments. Each new run also retains an immutable observed
-firmware snapshot in its existing hardware JSON. Failed collection preserves
+firmware snapshot in its existing hardware JSON. The observation can be reused
+within the same verified connection/confirmed physical-serial context, with its
+original queried_at_utc; a new run does not invent a new firmware-query time.
+Reconnect, explicit verification/refresh or a changed confirmed switch identity
+requires new collection. Failed collection preserves
 the switch's last known observation but records firmware unavailable for that
 run, never stale data presented as a fresh read. Historical views use the run
 snapshot rather than the current switch value. See DATABASE_ARCHITECTURE.
@@ -276,27 +280,69 @@ the current table filter.
 
 A COC can use any number of compatible persisted runs. This creates a
 temporary report view, not another run. For each logical channel, the newest
-valid complete wavelength pair wins; individual wavelengths are never mixed.
+complete saved wavelength pair wins and is then validated; individual wavelengths
+are never mixed and a newer failing pair never falls back to an older pass.
 Database recency is written UTC time, attempt number, then measurement ID.
 Legacy file records without timestamps use deterministic run/attempt order.
 Changed physical ports must agree with the unit's completed replacement
 records. Source measurements, references, replacement records, and hardware
 state remain unchanged.
 
-The numeric channel field (at least three digits) in the selected context
+Database Write COC reads fresh SQL history across all runs for the unit, even
+when an older run is displayed. `application/coc_database.py` selects the latest
+eligible run in the current active assignment as the metadata context; it does
+not choose the run with the best coverage. Other assignments are reported as
+incompatible, not combined. The displayed table and its historical context do
+not change. Source data is refreshed on confirmation and again after output
+selection; changed fingerprints require another review instead of exporting
+the previous snapshot. No cached-data fallback is permitted on a read failure.
+Different historical warning/failure limits or profile revisions do not exclude
+raw readings. Select the newest measurements first, then evaluate every selected
+channel with the report context's one saved criteria snapshot (the latest
+eligible context for database exports). Older passing readings cannot replace
+newer failures, even when their original criteria differ. Source-run criteria
+and measurements are not rewritten.
+
+The numeric channel field (at least three digits) in the report's context
 run's supported OSX-100 or OSX-150 part number defines the confirmed front-panel
 count and required logical channels `1..N`. The operator does not enter this
 value manually.
 Every required channel must be present and valid, and each loss rounded to the
-established four-decimal display precision must be below the selected model's
-fail limit. OSX-100 uses 0.8000 dB; OSX-150 uses 2.5000 dB. Readings above the
+established four-decimal display precision must be below the report context's
+saved fail limit. Defaults are 0.8000 dB for OSX-100 and 2.5000 dB for OSX-150.
+The preview identifies the applied boundary and context run. The generated
+workbook prints that same limit on every page and records the criteria/run in
+its provenance, rather than retaining a conflicting source-template limit.
+Readings above the
 front-panel count may support replacement analysis but are excluded from the
 workbook.
 
-The context run metadata records the COC output path, front-panel count, all
+An active administrator can enable `Override COC failure limit (admin)` in
+Prepare COC and enter a finite positive dB value for that export. The option
+starts unchecked, initially displays the context's saved limit, and resets on
+the next dialog. It applies uniformly to the requested report wavelengths;
+the preview, failure messages and all printed limit headers use that value.
+Saved run criteria, acquisition/status limits and measurements remain unchanged.
+Authorization is checked during preparation and again immediately before export.
+The audit records original/export limits, session operator and UTC time, plus
+both source and effective criteria. Missing/invalid readings, assignment/band/
+mapping checks, replacement retests and newest-failure precedence still apply.
+Custom-limit exports omit replacement-optimization advice; that separate
+analysis retains its saved criteria and does not constrain the export limit.
+
+The export metadata records the COC output path, front-panel count, all
 compatible runs considered, contributing runs, excluded-run reasons, and each
 effective logical-channel/physical-port source. This provenance does not
-change any source run's accepted measurement list.
+change any source run's accepted measurement list. Full JSON provenance is in
+the hidden `COC Provenance` worksheet: checked UTC time, report wavelengths,
+criteria/context, contributing run IDs/numbers, and per-channel measurement/
+attempt IDs. The document description contains a short pointer, not the large
+JSON payload; large description properties caused Excel recovery/truncation.
+Concatenate column B from row 4 in part order and parse JSON format version 1;
+`provenance` contains the export record and `template_description` preserves
+the original description. ASCII JSON chunks of at most 30,000 characters stay
+below Excel's cell limit; the audit sheet is hidden and excluded from printing.
+This is an export snapshot, not a new database run or an added schema table.
 
 For database runs, compatibility is additionally scoped to one immutable
 unit/switch assignment. Voided (`analysis_status = excluded`) and superseded
@@ -309,14 +355,24 @@ channel on its recorded replacement physical port.
 Run voiding is non-destructive. `void_info_json` records UTC time, operator,
 and reason while all measurements, retests, replacements, and saved analyses
 remain queryable. The application offers no unvoid action.
-Each approved model/mode uses separate base templates for capacities 1-45 and
-46 or more. The exporter removes unused rows for smaller reports. Above 48 it
-extends the 48-channel template's second measurement section in the output copy,
-preserving row styles, merged return-loss specifications, and drawings, and
-updates the print area and print pagination. The bundled source templates are
-never edited. Output files use the local-time name format
+Both wavelengths remains the default report scope. OSX-150 SM additionally
+supports 1310-only and 1550-only using the supplied single-wavelength templates.
+The newest complete saved pair is still selected first; only the requested
+wavelengths are checked and printed. Pair acquisition, main-table status,
+model/mode compatibility, mapping checks, and required replacement retests remain
+unchanged. OSX-100 and MM workflows do not gain unapproved single-wavelength
+templates. Single reports do not display dual-wavelength optimization advice.
+
+Both-wavelength reports use the matching 45/48 base template; single reports
+use their 45-channel base template. Every output has up to 45 measurement rows
+per page with repeated identity/table headers and logos. Continuation pages
+copy row styles and merged return-loss specifications; unused rows are trimmed.
+A 288-channel report has seven pages, ending with channels 271-288. Manual
+page breaks and percentage scaling avoid Excel's fit-to-page override. The
+bundled source templates are never edited. Output files use the local-time name format
 `COC <OSX-100 or OSX-150> <Main Board serial>_YYMMDD-HHMMSS.xlsx`, with a
 numeric collision suffix when multiple exports occur in the same second.
+Single reports add `_1310only` or `_1550only` after the serial.
 
 OSX-100 SM and MM runs can be merged into their matching COC workflows.
 OSX-150 MM remains reviewable and analyzable as run data, but is blocked from

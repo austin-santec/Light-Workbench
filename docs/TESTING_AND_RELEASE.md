@@ -4,6 +4,35 @@
 
 ### Unit tests
 
+Persistent logging checks in `tests/test_support_logging.py` use temporary
+folders, injected streams and synchronized fake writers. Cover one append open
+across repeated events, immediate readability/per-event flush, size/date rotation
+and old-handle release before compression, open/write/flush/close failures,
+fallback/memory behavior, same-thread write/flush/final-close ownership, and
+bounded shutdown with a full queue/blocked write. Verify one size scan per
+status request and fresh totals after external inactive-file deletion.
+`tests/test_support_bundle.py` verifies active-file export after a successful
+barrier and matching manifest hashes; `tests/test_support_logs_ui.py` verifies
+that a failed/timed-out flush warns without creating a bundle. Preserve existing
+redaction, raw evidence, event ordering and overflow reporting.
+Before packaged deployment, check continuous logging, rollover, support export,
+unavailable primary/fallback locations, the size-warning/status display and
+normal close on a target workstation. A flush is not a guarantee against power
+loss or native process termination; no acquisition-speed gain is inferred from
+temporary-file benchmarks.
+
+`tests/test_reading_table.py` uses offscreen Qt and in-memory runs to cover
+zero full-table rebuilds/column resizes during repeated provisional readings,
+stable cell identities/selection/scroll, filtered pending-channel transitions,
+comparison columns, SM/MM headers, failure-brush reset and Clear Workspace.
+Accepted-reading publication is also checked in the existing main-window write
+test. Repeating a full refresh without content/structure changes must not resize
+columns. These checks establish rendering operations, not real acquisition speed.
+Before release, inspect live updates, saves/retests, filtered/comparison views,
+selection and scrolling in both themes and target display scaling. Verify the
+pending placeholders remain distinct from accepted values and column widths
+stay stable during live updates. Packaged/manual behavior needs its own check.
+
 Desktop operator-session checks use fake startup dialogs, temporary QSettings,
 and memory repositories; they must not require SQL Server or hardware. Cover
 mandatory confirmation on each normal launch, blank initials/remembered station,
@@ -91,10 +120,23 @@ The repository contract also exercises nullable/preserved CLI JSON through the
 memory repository and opt-in SQL repository path. Migration integration tests
 check null defaults, JSON constraint and separation from SCPI firmware.
 
+`tests/test_cli_metadata_coordination.py` adds fake-only coverage for one fresh
+IP per combined band/fw operation, independent success/failure results, native
+executor ownership and lease cleanup, OSX-100 exclusion, and fresh IPs for later
+save-time checks/routes. Verify connection-bound firmware reuse with original
+timestamps, first physical-serial confirmation, changed identities, same-device
+verification, explicit refresh, failed-query suppression, IP recovery and joining
+an in-flight query without a second request. Local-start tests cover rejection
+and cancellation before CLI work, deferred confirmation reuse, changed-setup
+cancellation, final preflight and an in-memory run creation retaining the saved
+firmware snapshot and current-band write guard. These tests do not qualify real
+network, USB/VISA or SQL execution.
+
 Before deployment, apply migration 0008 to the target database using the normal
 administrator workflow; do not edit migrations 0001-0007. Run SQL checks only on
 the isolated integration database. Capture a real read-only fw reply on each
-supported board/firmware, then manually verify connection/start refresh, unset
+supported board/firmware, then manually verify connection collection and reuse,
+start/continue/retest band refresh, explicit firmware refresh, unset
 IP/Continue Without and query-failure operation, changing physical Switch serial,
 same-switch/new-main-board pairing, old-run reload after a firmware update and
 read-only Details/Refresh in both themes. Screenshot-based parser tests are not
@@ -231,6 +273,21 @@ modal dialog. Release smoke testing must confirm that startup remains
 responsive and the packaged monitor uses short-lived connections with the
 same settings as normal database operations.
 
+Routine monitor probes must execute only the configured-database identity query,
+without migration-file discovery or migration-history reads. Fake connection/
+cursor tests verify command/connection timeouts, database identity, error
+classification, credential-safe results and deterministic cleanup. Injected
+monitor tests verify separate connectivity/schema timestamps, full startup/manual
+checks, full verification after connectivity recovery, preservation of known
+schema failures (including after an intervening network failure), coalesced
+manual requests during a ping, and newer operation results superseding late
+background responses. A successful ordinary operation alone cannot clear a
+failure or supply missing full verification. No SQL migration is needed.
+Before deployment, test cold startup, network/authentication outages and recovery,
+schema incompatibility, manual recheck and close during a probe on controlled
+test environments. Confirm routine checks do not re-read migration history;
+the indicator remains advisory and does not bypass operation readiness checks.
+
 Database configuration tests must cover the default Windows Authentication
 mode and explicit SQL-password mode. Use synthetic credentials only. Assert
 that SQL-password connection strings contain UID/PWD without
@@ -272,12 +329,54 @@ Use `--keep-backup` only when an administrator intentionally wants to retain
 that integration backup.
 
 COC coverage must include whole-pair multi-run overrides, run/criteria/physical
-port compatibility, strict 2.5000 dB publication blocking, optimization
-confirmation, 45/48 base-template selection, row trimming, expansion beyond 48,
+port compatibility, model-specific strict publication limits, optimization
+confirmation, 45/48 base-template selection, row trimming, continuation pages,
 merged ranges, print area and pagination, source-template immutability, and
 preservation of source run readings. Verify expanded COCs in Excel and on the
 target printer before deployment; workbook round trips alone do not establish
 printed layout.
+
+For current-unit COC export, run `tests.test_coc_current_database`,
+`tests.test_coc_report_modes`, `tests.test_coc_export_dialog`, and
+`tests.test_database_connection`, alongside existing COC/main-window suites.
+Cover fresh reads from an older displayed run, newer failing retests, voids,
+assignment isolation, source changes during confirmation/output selection,
+read failures, and restoration of read isolation without commits. Check Both
+(default), 1310-only, and 1550-only against their actual templates; unsupported
+model/mode choices must remain unavailable. Single scope never changes the
+acquired pair or main-table status.
+COC regression coverage must also combine an older full pass and newer partial
+retests with different saved failure/warning limits. All measured channels must
+remain present; the newest failing reading must block publication rather than
+falling back. Assert that the selected context's criteria are applied uniformly
+and its failure limit appears in the preview, failure messages, export
+provenance, and every printed continuation header. Hardware identity, band,
+assignment, and replacement verification exclusions still apply.
+Administrator override coverage must verify controls hidden for normal users,
+authorization at preparation/final export (including revocation during output
+selection), finite positive input, preview updates, scope changes, and reset
+on reopening. Verify unchanged source criteria, accurate printed/exported
+limits, original/effective criteria and operator/UTC audit attribution. The
+override must not suppress missing/invalid readings or replace newer failures
+with older passes; it must not inherit replacement-analysis numeric bounds.
+
+Workbook checks include 36, 45, 46, 48, 49, and 288 channels in all three
+OSX-150 SM report scopes, repeated headers/logos, row styles/merges, exactly one
+row per channel, scope filenames/provenance, and unchanged source templates.
+The two single templates must be present in the packaged Templates directory.
+Excel PDF rendering of synthetic 288-channel reports in all three scopes on
+2026-12-18 produced seven pages each; representative first, continuation, and
+last pages were visually inspected. This does not qualify a physical printer
+or a live SQL Server deployment: those manual checks remain required. See the
+dated COC handoff for the exact automated results and remaining validation.
+Normal Excel opening without recovery is a separate required check: PDF
+rendering and openpyxl parsing alone do not establish package acceptance.
+Use realistic full per-channel provenance, not only a small source-run list.
+Verify a short document description, hidden lossless provenance JSON, and
+30,000-character chunks for records exceeding one cell. Excel round-trip
+copies must retain all measurement IDs and criteria, have no repair-load flag,
+and keep the report's expected page count. The 2026-12-18 repair follow-up
+verified these checks in all three 288-channel scopes using 19259's saved data.
 
 Run-purpose coverage must verify the Production default, production-report
 filtering, terminal completion policy, purpose display for loaded runs,
@@ -449,9 +548,89 @@ packaged migrations fail verification; the verifier never repairs a release.
 The verifier also rejects application-local Visual C++ runtime DLLs that could
 override the supported system x86 redistributable.
 
-`package_release.ps1` repeats that verification, reads the version from
-`config\app_info.py`, and creates `releases\LightWorkbench-v<version>.zip`. It does
-not build the executable; run the build script first.
+`build_windows.ps1` also copies the standalone updater and launcher into the
+distribution and invokes `tools/release_metadata.py` to write `release-build.json`.
+This inventory includes every payload file's size/hash, version, unique build ID,
+build timestamp, source revision and required schema version. The Git revision
+identifies the checkout's HEAD, not proof that its worktree was clean. The unique
+build ID distinguishes builds with the same application version. Release
+verification rejects modified, added, missing or linked payload files; a version
+change in source requires rebuilding rather than relabeling an old executable.
+
+`package_release.ps1` repeats verification and creates:
+
+- `releases\LightWorkbench-v<version>.zip` (application payload).
+- `releases\LightWorkbench-release.json` (matching archive size/hash and build ID).
+- `releases\LightWorkbench-Installer.zip` (standalone bootstrap, no Python/Qt).
+
+It does not build the executable; build first, then manually smoke-test it.
+Use `-Force` to replace existing local artifacts, including another build with
+the same version. `-DatabaseNotice '...'` adds an operator-facing deployment
+notice; it never executes SQL. `package_updater.ps1 -Force` creates just the
+portable bootstrap from source without building the application. Application
+packaging uses the updater files from the verified distribution.
+
+### Managed updater publication and installation
+
+Build/package from the repository with:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build_windows.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\package_release.ps1 -Force
+```
+
+Publisher only: copy the versioned application ZIP into the release share as
+`LightWorkbench.zip`. Complete that copy under a temporary name, then replace
+the published ZIP and publish its matching `LightWorkbench-release.json` last.
+Do not edit the sidecar to describe a different archive. Supply the installer
+ZIP to new stations as well. A client seeing an inconsistent publication fails
+verification and retains its application; it can retry after publication finishes.
+The default share is `V:\Austin's Work\Light Workbench\database version`;
+clients can enter a UNC path instead. No publishing/network write is performed
+by the build, packaging, or station updater commands.
+
+Users extract the installer locally and double-click
+`Install or Update Light Workbench.cmd`; do not run inside a ZIP. See
+README_INSTALL for the operator procedure. Windows PowerShell 5.1/Windows Forms
+are used; Python is not required on stations. Scripts run without requesting
+elevation; organization-enforced script restrictions still apply. Prerequisite
+installation and database migrations remain separate administrator tasks.
+
+The per-user root `%LOCALAPPDATA%\Programs\LightWorkbench` is claimed only if
+empty/new or already marked as owned. The updater owns Application, Previous,
+Updater, its journal and GUID staging folders, and the two explicitly named
+desktop shortcuts. Every deletion is restricted to owned slots with canonical
+path/reparse-point guards. Old manual installations, arbitrary desktop links,
+the existing `%LOCALAPPDATA%\LightWorkbench` settings/log tree, QSettings and
+exports remain outside its ownership. Updater settings/logs live in Updater.
+The stable updater engine is installed create-only and is not self-updated by
+payload replacement; deploy future engine upgrades separately from a current
+bootstrap after closing the updater, preserving its settings/logs.
+
+One named mutex serializes updates for the installation. Checks run in a
+background PowerShell runspace, never the Forms UI thread. Active applications
+must close normally; the updater never terminates processes. It verifies a
+local ZIP copy's size/hash and unchanged publication, rejects unsafe/duplicate/
+linked archive entries, verifies all payload hashes and required layout, then
+switches complete folders on the same volume with a recovery journal. Shortcuts
+are backed up before activation. Startup recovers interrupted switches before
+network access; failed recovery retains evidence rather than guessing. The
+previous application is retained, but neither binary fallback nor startup alone
+qualifies database compatibility or a hardware workflow. Hashes provide package
+integrity/consistency; the release share remains the publisher trust boundary.
+
+Automated checks: `python -B -m unittest tests.test_release_metadata
+tests.test_windows_updater`. The latter runs actual Windows PowerShell ZIP,
+filesystem, COM shortcut, background runspace, package-script and lock scenarios
+inside temporary folders (including spaces/apostrophes), with synthetic payloads
+that are never executed and fake running-process checks. It is skipped outside
+Windows. No real share, user desktop, SQL or hardware is contacted.
+
+Manual qualification remains required: bootstrap dialog/layout and progress on
+a target workstation, actual share access, real application close/launch,
+prerequisite messages, copy interruption and restart/recovery, station settings/
+logs retention and successful use of the installed packaged application. Neither
+fake payloads nor a prepared installer ZIP establish deployment acceptance.
 
 `smoke_test_release.ps1` is an optional Windows GUI startup check. It verifies
 the distribution, starts the packaged executable without connecting to

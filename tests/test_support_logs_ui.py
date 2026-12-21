@@ -1,13 +1,16 @@
 import os
 import unittest
 from datetime import date
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtWidgets import QApplication, QPlainTextEdit
+from PyQt5.QtWidgets import QApplication, QDialog, QPlainTextEdit
 
 from application.support_logging import SupportLoggingStatus
 from ui.support_logs import LoggingStatusDialog, SupportBundleDialog
+from ilm_app import MainWindow
 
 
 class SupportLogsUiTests(unittest.TestCase):
@@ -20,6 +23,25 @@ class SupportLogsUiTests(unittest.TestCase):
         self.assertEqual(dialog.start_date, date(2026, 9, 30))
         self.assertEqual(dialog.end_date, date(2026, 10, 2))
         dialog.close()
+
+    def test_export_flush_timeout_warns_without_creating_bundle(self):
+        logger = MagicMock()
+        logger.status.return_value = SimpleNamespace(
+            healthy=True, fallback_active=False, over_size_limit=False
+        )
+        logger.flush.return_value = False
+        window = MainWindow(support_logger=logger)
+        self.addCleanup(window.close)
+        with patch("ilm_app.SupportBundleDialog") as dialog, patch(
+            "ilm_app.QFileDialog.getSaveFileName", return_value=("unused-support.zip", "")
+        ), patch("ilm_app.export_support_bundle") as export, patch(
+            "ilm_app.QMessageBox.warning"
+        ) as warning:
+            dialog.return_value.exec_.return_value = QDialog.Accepted
+            window.export_support_bundle_dialog()
+        export.assert_not_called()
+        logger.flush.assert_called_once_with(2.0)
+        self.assertEqual(warning.call_args.args[1], "Could not flush support logs")
 
     def test_status_dialog_displays_health_and_fallback_details(self):
         status = SupportLoggingStatus(

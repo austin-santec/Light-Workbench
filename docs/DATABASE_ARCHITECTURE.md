@@ -93,10 +93,23 @@ Technical details recorded in local support logs exclude credentials and full
 connection strings.
 
 The desktop health indicator uses the same validated settings and connection
-factory for an independent read-only preflight shortly after startup and about
-once per minute. Each probe opens and deterministically closes a short-lived
-connection; no transaction, connection, or readiness result is retained as an
-authorization for later work. The indicator says `Ready`, rather than
+factory for a full read-only schema preflight shortly after startup and on a
+manual recheck. Routine checks, about once per minute, use `SELECT DB_NAME()`
+to confirm connectivity to the configured database without discovering migration
+files or validating migration history. After a failure, a successful connectivity
+probe is followed by full preflight in the same serialized background task;
+the indicator cannot return to Ready until full verification succeeds. A failed
+connectivity probe does not trigger an additional schema query.
+
+Snapshots and tooltips keep latest connectivity evidence separate from the last
+completed schema verification. A successful operation or lightweight query cannot
+clear a known schema failure. Failed schema evidence remains available even if a
+later network failure occurs. This advisory evidence never authorizes later work;
+schema changes between full checks are detected at the existing authoritative
+operation boundaries or the next manual/full check, not by the lightweight query.
+Each probe deterministically closes its short-lived resources. Only one monitor
+task runs at a time; overlapping manual requests coalesce into a subsequent full
+check. The indicator says `Ready`, rather than
 `Connected`, because it reports the most recently verified availability. A
 green indicator does not bypass the normal preflight or transaction boundary
 of a load, start, write, or reporting operation. Closing a successful probe
@@ -277,11 +290,13 @@ Rules:
   observation preserves the last successful value; it never overwrites notes
   or replaces the SCPI firmware field. No observation is attached to UNITS.
 - Firmware is keyed by the entered, confirmed physical Switch serial and stable
-  `switch_id`, not by the SCPI main-board ID or IP. Collection is refreshed before
-  new-run creation and bound to that connection and setup. Moving a physical
+  `switch_id`, not by the SCPI main-board ID or IP. A connection-bound observation
+  may be reused for new runs with the same confirmed physical switch, retaining
+  its original `queried_at_utc`. Reconnect, explicit verification/refresh or a
+  changed confirmed physical serial invalidates reuse. Moving a physical
   switch to another main board retains its switch record and firmware.
 - `IL_RUNS.measurement_hardware_json.switch.cli_firmware` contains that run's
-  fresh observation, with `cli_firmware_status` available/unavailable/not_applicable.
+  bound observation, with `cli_firmware_status` available/unavailable/not_applicable.
   Failed collection leaves the run value null even if SWITCHES has an older known
   value. Existing run snapshots are not rewritten when switch firmware changes.
   Details/Refresh actions are read-only and do not write historical switch rows.
@@ -745,6 +760,29 @@ Data, status, analysis, COC preparation, and replacement analysis always use
 the complete unfiltered current projection. Reading History alone uses every
 accepted attempt. Database-origin COC inputs carry a stable run identifier
 rather than inventing a local source-file path.
+
+Explicit Write COC has a separate fresh-read boundary in
+`application/coc_database.py`: all unit runs are queried without the displayed
+run's cutoff, and the latest eligible run in the active assignment supplies
+metadata. Each source retains its actual switch/assignment identity, so existing
+compatibility rules exclude prior installations. The source snapshot includes
+accepted history, run eligibility, criteria, current replacements, and spares.
+It uses one rollback-only `coc_read_session` at SERIALIZABLE isolation; cursors
+and locks are released before operator dialogs or workbook creation, and
+isolation is restored before connection cleanup. This requires no migration.
+Reads run outside the GUI thread. Confirmation and final export reacquire the
+snapshot and compare fingerprints; changes require review, failures cannot use
+cached readings. The loaded historical table is not replaced. Workbook JSON
+provenance in the hidden `COC Provenance` worksheet records the report scope,
+check time, and source IDs. The document description only points to this sheet;
+large audit records must not be stored in that property. Export does not
+modify accepted measurement rows or hardware routing.
+Historical numeric criteria changes are not a COC source-exclusion condition.
+COC preparation selects the latest measurements across otherwise compatible
+runs, then applies the latest eligible context run's saved criteria uniformly.
+The report records that context/criteria and prints the applied limit; no SQL
+criteria snapshots or measurement values are changed. Replacement-analysis
+snapshot compatibility and staleness rules are separate and unchanged.
 
 For replacement decisions, `domain/effective_replacement_analysis.py` builds
 an assignment-scoped projection across compatible runs no later than the

@@ -1,0 +1,816 @@
+{
+  "schema_version": 1,
+  "application": "Light Workbench",
+  "version": "1.36.0",
+  "build_id": "3476bc8d0ab24f6cb99626e7a5f61543",
+  "built_at_utc": "2026-12-21T17:02:03.665884+00:00",
+  "source_revision": "d954c76",
+  "required_schema_version": 8,
+  "files": [
+    {
+      "path": "Check Dependencies.cmd",
+      "size_bytes": 785,
+      "sha256": "ba534c8f61dfc36421f6999b854a1b8d47abf75b1982237edd45d905cc43d0c4"
+    },
+    {
+      "path": "ILM_READING_GUIDE.html",
+      "size_bytes": 57243,
+      "sha256": "fe62aabdc11c970cc650432b2ae1df279ccb7aa06fd52d7355c1392ead92c1cf"
+    },
+    {
+      "path": "Install or Update Light Workbench.cmd",
+      "size_bytes": 436,
+      "sha256": "d012a1952047bb0d9a898ce37a938d31f1d25ae0e3acd49ca2aa71dfac26cfe8"
+    },
+    {
+      "path": "LightWorkbench.exe",
+      "size_bytes": 4500734,
+      "sha256": "bbc6700a7b01ac8964dac70ad46c7bcf4a9c652858198b773287432840d4e9b9"
+    },
+    {
+      "path": "README_INSTALL.txt",
+      "size_bytes": 24433,
+      "sha256": "00c626d0692a1a7bde8ef3cb2267e0f0db83e1857b44a388f03e4e668afccb39"
+    },
+    {
+      "path": "Updater/Update-LightWorkbench.ps1",
+      "size_bytes": 9720,
+      "sha256": "cb7aa61fe55b388cc13f4d0fa4a34d78a14669b8f9063587af929073647519eb"
+    },
+    {
+      "path": "Updater/Updater.Core.ps1",
+      "size_bytes": 26137,
+      "sha256": "0a0470fc8536f1cd32e9ea14c62b63a40f020b2c3fe321abb097cab6a817a277"
+    },
+    {
+      "path": "_internal/ILM_READING_GUIDE.html",
+      "size_bytes": 57243,
+      "sha256": "fe62aabdc11c970cc650432b2ae1df279ccb7aa06fd52d7355c1392ead92c1cf"
+    },
+    {
+      "path": "_internal/OP815M.dll",
+      "size_bytes": 929280,
+      "sha256": "f20970a113413afc139fd350fede4b721c22f953da36f81b2c6654859d39c12b"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/bin/Qt5Core.dll",
+      "size_bytes": 5381616,
+      "sha256": "4f8dc460162407cfccb1be6ef9cce45c4449de838aeffa3fd33378f01a3f9cc4"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/bin/Qt5DBus.dll",
+      "size_bytes": 345072,
+      "sha256": "b9bca43f52d5bfbf014d1c2643516b54eebb5b07d1dfca8f4c266628ef9d121a"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/bin/Qt5Gui.dll",
+      "size_bytes": 5894128,
+      "sha256": "80016776efea2b2a838c3ffa4c82e5f146baff68c36073c0c34668809d1c4297"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/bin/Qt5Network.dll",
+      "size_bytes": 1051120,
+      "sha256": "37275f3ea79d15a2792bf21f71f1df825f201cf8b33aa1f94ca93d62d76b216c"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/bin/Qt5Qml.dll",
+      "size_bytes": 2975216,
+      "sha256": "e45f26ebbc2b0499e0e90f1666fd13f1bb2bed1073e828d30b6a3a70599d4bc9"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/bin/Qt5QmlModels.dll",
+      "size_bytes": 350192,
+      "sha256": "065c8d687dc74964123f4bb06319565b163b164ab09dadc1eb6929ee19755735"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/bin/Qt5Quick.dll",
+      "size_bytes": 3489776,
+      "sha256": "5f246016691ff883243ee9b3c9215eb16b859b12aefc5f4bbd2fbda3911883de"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/bin/Qt5Svg.dll",
+      "size_bytes": 264176,
+      "sha256": "ade28d4cbac1e033468cb48f380352f0df7fbbce03261c48827b8a5ed7a1548e"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/bin/Qt5WebSockets.dll",
+      "size_bytes": 122352,
+      "sha256": "b8f83f5e56622afcc257fa6883ad2ddc24934f21619037ddc637c691acb80f33"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/bin/Qt5Widgets.dll",
+      "size_bytes": 4459504,
+      "sha256": "600285754e7eee7239b9d252dbed5c9d2c9c4c432751b8953dcb2e8b45e0408a"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/bin/d3dcompiler_47.dll",
+      "size_bytes": 3466856,
+      "sha256": "efbdbbcd0d954f8fdc53467de5d89ad525e4e4a9cfff8a15d07c6fdb350c407f"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/bin/libEGL.dll",
+      "size_bytes": 23024,
+      "sha256": "12903d93a7f57b479401602a533849e6f813ff5c2c92f3a02d468fc98e7ac1d5"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/bin/libGLESv2.dll",
+      "size_bytes": 2937328,
+      "sha256": "8cfc024d09a6784486da7dc0ebfd90c0c8136b27c08ec1c3f352cd4fa43b9273"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/bin/opengl32sw.dll",
+      "size_bytes": 15995904,
+      "sha256": "25ae7577e066fa80519a8f1c314b15cdd22e4a8d3ecd2a36eccc79e40714a91d"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/plugins/generic/qtuiotouchplugin.dll",
+      "size_bytes": 58864,
+      "sha256": "d132bbe8ed3ef8288b7089366f5daf8ad732354a051ba661406bd57734c18ffa"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/plugins/iconengines/qsvgicon.dll",
+      "size_bytes": 35824,
+      "sha256": "5456152400a84c153728007bd1c7d549788d2300441addd40c18d7e17f757856"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/plugins/imageformats/qgif.dll",
+      "size_bytes": 34288,
+      "sha256": "f1fa3bfeea6a600f2c6d209775154cee349b7f687cb4f7213a8cad8870dbb812"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/plugins/imageformats/qicns.dll",
+      "size_bytes": 38384,
+      "sha256": "f96e413dc1b8a67c025b3d1769241ee96dd8b079b367a6c868d650a6b68154c4"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/plugins/imageformats/qico.dll",
+      "size_bytes": 32240,
+      "sha256": "35cf0ae6bcd1b8322482d40bf2dd693e276548885284b88e6631ab18a0c2c60e"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/plugins/imageformats/qjpeg.dll",
+      "size_bytes": 374256,
+      "sha256": "84c23191b5e35eaf899358c21445a5377845c0653668bbd99b1aa8796e0248c7"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/plugins/imageformats/qsvg.dll",
+      "size_bytes": 28656,
+      "sha256": "e45893bb7db31bfd32e87dc7a6b02709fca36eb83a25aedc45a39178ec80051e"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/plugins/imageformats/qtga.dll",
+      "size_bytes": 27632,
+      "sha256": "ccd620e74045d9c9157903120140b97419cbbe91fd43337e640c67cd4522072a"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/plugins/imageformats/qtiff.dll",
+      "size_bytes": 353776,
+      "sha256": "5128aedf4bd9b747ac848bf85e0ffb99ba814bd8e671adff7d26391d31259050"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/plugins/imageformats/qwbmp.dll",
+      "size_bytes": 26608,
+      "sha256": "7c946f750413716a714884c8836d24aa6d2561b48e7f3397bab88af348e078ec"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/plugins/imageformats/qwebp.dll",
+      "size_bytes": 412656,
+      "sha256": "50fcf1fed7612ae4c346d7ae7dec3ebbbd2ac31c5e954263a7bbc655502e3b03"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/plugins/platforms/qminimal.dll",
+      "size_bytes": 701936,
+      "sha256": "81e59d22d5efdc2de84c75386bf136c9e4417eb9164decafb4198d28f29dba8a"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/plugins/platforms/qoffscreen.dll",
+      "size_bytes": 629232,
+      "sha256": "e8a180285147394733db92a532025a36824ea9416b993dfdcaa8e19a66b8b1b6"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/plugins/platforms/qwebgl.dll",
+      "size_bytes": 407024,
+      "sha256": "30dfc5f5614427cda0b4c97f25c2d6d19702562ec33e49c020768288ca1bea7a"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/plugins/platforms/qwindows.dll",
+      "size_bytes": 1219568,
+      "sha256": "4d1eaf41136ac3faefb76f5cf2efe8e7f8a11fd6a943a8b11f2f2a8be5cfe19b"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/plugins/platformthemes/qxdgdesktopportal.dll",
+      "size_bytes": 54256,
+      "sha256": "721ec33b6907df5621c0a1f06d35dae91372ccf71392046dfb926de11cb577aa"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/plugins/styles/qwindowsvistastyle.dll",
+      "size_bytes": 133104,
+      "sha256": "547606fc8a6b20a2616a4f390c6cf0e7aa713f6ad53bae23c8d1b021885aab0e"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_ar.qm",
+      "size_bytes": 130,
+      "sha256": "a8a1b0d6f958e7366d1c856be61000106d3e7fc993fb931675369892b9002d0b"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_bg.qm",
+      "size_bytes": 153,
+      "sha256": "9e1ce4d91852352043d9191f1a992838f919cba7e2f2d9bb1161e494e8bf5f5e"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_ca.qm",
+      "size_bytes": 153,
+      "sha256": "171c7424b24d8502ab53cb3784ff34d8fcfae26557cf8af4dfddec6485acc2fe"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_cs.qm",
+      "size_bytes": 157,
+      "sha256": "3c0cbfd19490d67d1b3b9e944c3a4d9a9e7f87d7ae35e88d5d5a0077349b5b21"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_da.qm",
+      "size_bytes": 153,
+      "sha256": "b5036161ce808c728e5fda985f792db565831fd01cf00b282547790c037353a2"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_de.qm",
+      "size_bytes": 153,
+      "sha256": "5805b8ff3747849794e2d70661d737c69c15f1ae763c38e17084b1e5a81e9153"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_en.qm",
+      "size_bytes": 16,
+      "sha256": "9959b510b15d18937848ad13007e30459d2e993c67e564badbfc18f935695c85"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_es.qm",
+      "size_bytes": 153,
+      "sha256": "e25e43f046f61022ffe871a2f73c6a12edfc5c3efd958c0e019a721860a053b0"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_fa.qm",
+      "size_bytes": 293121,
+      "sha256": "b292afb0763b8c7c30a5af7372bfc12d8a0d00bf3dd4a000715d9f576d9c1a39"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_fi.qm",
+      "size_bytes": 117,
+      "sha256": "048ca42dce4faf5fc21d843576e3c6fd963146ecc78554e7e5f34d07f64fb213"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_fr.qm",
+      "size_bytes": 153,
+      "sha256": "8624033d849e670b12c9532337fcbf260f20848e044fee7787cfe2ac92be28db"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_gd.qm",
+      "size_bytes": 70,
+      "sha256": "49df855a004a17950338af3146466f6df4d5852410bd0b58ea80e0d0203a9d24"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_gl.qm",
+      "size_bytes": 323590,
+      "sha256": "204a01ac7deb6b5bae193afecbd1e50d18c73bf7d94badeb2bbfdf6123c4ed93"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_he.qm",
+      "size_bytes": 83,
+      "sha256": "c113d14e218d5402b616dabea27969c6f83852676468c5ef051dddefb3ee0235"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_ar.qm",
+      "size_bytes": 8743,
+      "sha256": "222088c9752d1cc3bab985ef2dc77e5ae78578dce18a61ec15b39f02e588163d"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_bg.qm",
+      "size_bytes": 10599,
+      "sha256": "cbcdd1e0bbae332d80ddb0a286056f17c824fa28d353d7fdf12fc97d9f6fe054"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_ca.qm",
+      "size_bytes": 7444,
+      "sha256": "ecd4283a660f2cf72849b323810d7eadd063120b6f561e05aa1243a5b280946a"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_cs.qm",
+      "size_bytes": 15297,
+      "sha256": "4ac56fc63e400943bab13f1d4c418502138908e1d488c24aee6131d3d17552aa"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_da.qm",
+      "size_bytes": 4795,
+      "sha256": "6bb092552a398687119f6d52145f04bf8373977446d8f00c0dcbd56b96829f0f"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_de.qm",
+      "size_bytes": 7570,
+      "sha256": "9962523fbae9f1e4c3b5c3c16860d059291cb30dc5ebe5a5eda4c836a03fed1e"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_en.qm",
+      "size_bytes": 16,
+      "sha256": "9959b510b15d18937848ad13007e30459d2e993c67e564badbfc18f935695c85"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_es.qm",
+      "size_bytes": 10704,
+      "sha256": "fd16b279f8cf69077f75e94d90c9c07a2afff3948a579e3789f5ffb5e5f4202d"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_fr.qm",
+      "size_bytes": 10922,
+      "sha256": "687e351c062f688aaff6cf05218d6017b80b1a1b4238d1d30250a55ee41c5fed"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_gl.qm",
+      "size_bytes": 10891,
+      "sha256": "7399a248609974773f60866c87b78ea7dfbc4f750313d692f7886cd763883c9f"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_hu.qm",
+      "size_bytes": 10284,
+      "sha256": "70f33b569c2942f41c6d634ea6a61cb8d80eb2c7011bad48ef6dbae9677960d5"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_it.qm",
+      "size_bytes": 10612,
+      "sha256": "316fe8d0815e2b4b396895beb38ef1a40431915b5e054df80f4c0cd556f26e4b"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_ja.qm",
+      "size_bytes": 7917,
+      "sha256": "ae603b2c0d434d40cde433ffcba65f9ee27978a9e19316007be7fe782a5b8b47"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_ko.qm",
+      "size_bytes": 5708,
+      "sha256": "f11c64694e8e34e1d2c46c1a1d15d6ba9f2db7b61de4fdf54eca5ab977c3e052"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_pl.qm",
+      "size_bytes": 9673,
+      "sha256": "cc6cb4d8c54086224672f2e49e623c8cb7c0c1cd65b8d5ecd42fc9ba3a6065bd"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_ru.qm",
+      "size_bytes": 7288,
+      "sha256": "557b644e6da5f1ec720ef93965617087e4d1f40b2494cc5aa524cf3796108de7"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_sk.qm",
+      "size_bytes": 10388,
+      "sha256": "f41e33e1d790bd0d3eb180f1f875bc191fe74773628f25c2cad95e1402e66867"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_sl.qm",
+      "size_bytes": 10363,
+      "sha256": "2ec955e662407ebcd8dcdae5aaa21e4108e0b5b0aee0e9db712c27072943535f"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_tr.qm",
+      "size_bytes": 4629,
+      "sha256": "ebdeca0cfee7a9441deb800babfd97c63bc4e421da885c55b3bd49725ebacd25"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_uk.qm",
+      "size_bytes": 9750,
+      "sha256": "497cfc473684692ee44d7a3795e8fb2270c57069fd9eb98a615dd29ab9be8a7c"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_zh_CN.qm",
+      "size_bytes": 6441,
+      "sha256": "c02aaa20923f18addab520be5cb84efd4c723396bdc24b4c9a72d406f101c7b4"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_help_zh_TW.qm",
+      "size_bytes": 9301,
+      "sha256": "3697f1660d7f2ac9b37ac33cd1c7ecae08adbd26710e7e0076497ccddc8bc830"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_hu.qm",
+      "size_bytes": 146,
+      "sha256": "bb246aabd501e14ced8b1ffc1369e3d5d26567aae62b3ead4d94c22fb77c3471"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_it.qm",
+      "size_bytes": 153,
+      "sha256": "9117aac2d07bc86dfa55a29b8825ed27c7093300fcc90e143e135e00e85f09d7"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_ja.qm",
+      "size_bytes": 146,
+      "sha256": "23457ce8e44e233c6f85d56a4ee6a2cecd87c9c7bdde6d8b8a925902eed1cd9c"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_ko.qm",
+      "size_bytes": 146,
+      "sha256": "4cc1af37e771f0a43898849cff2cd42a820451b8d2b2e88931031629d781db05"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_lt.qm",
+      "size_bytes": 165383,
+      "sha256": "47eb5f97467df769261421d54a5bea1131c9fb9b6388791d38bb6574335b64bf"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_lv.qm",
+      "size_bytes": 89,
+      "sha256": "03467738042a15676e504ba02cb326dcdb773b171fada3cd62b7a0e0564314a0"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_pl.qm",
+      "size_bytes": 161,
+      "sha256": "bd7dd0c2cab119a973dc10c3bff7499d9728b928b541f86056921b30c8db78e6"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_pt.qm",
+      "size_bytes": 70334,
+      "sha256": "2c1e7bbf5168a64b43752dd4c547601c0bde6d610f8671fa3e3af38597e84783"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_ru.qm",
+      "size_bytes": 164,
+      "sha256": "6492b267608c6fb76907bd8fcfc8f1ef57e9f4ebbc2e81aca81715a88388f94a"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_sk.qm",
+      "size_bytes": 157,
+      "sha256": "b6adffd889ff96bf195cb997327e7d7005a815cad67823fa6915a19c2d9bb668"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_sl.qm",
+      "size_bytes": 228428,
+      "sha256": "c44e0313a9414cc0e490b65b0c036fa11bca959353b228886547bc2c8492034f"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_sv.qm",
+      "size_bytes": 65851,
+      "sha256": "4b4b6ff7fd237c9da0301b4946132e68653d15eb5faf38e4c5fbfebb12dd97f7"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_tr.qm",
+      "size_bytes": 110,
+      "sha256": "f574a2cfd4715885c3dbdf5ae60995252673bd94fdaa9586f7e0586f6c1ac0ee"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_uk.qm",
+      "size_bytes": 164,
+      "sha256": "f1621e680e1642f9463e4b07e7e78b50f9a7bdb7c321d7302039cb3405cbdea4"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_zh_CN.qm",
+      "size_bytes": 117347,
+      "sha256": "28cde75d7b32c81fef1d4630c37b79a61dec24b357632ff00d6365a57d8be43b"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qt_zh_TW.qm",
+      "size_bytes": 141,
+      "sha256": "751ecda0c33e061d91241268357fbd2f6b7f70a1116e714f28d22efd61ec7a1a"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_ar.qm",
+      "size_bytes": 160017,
+      "sha256": "e03fe68d83201543698fd7fe267dd5dfc5bfd195147e74ff2f19ac3491401263"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_bg.qm",
+      "size_bytes": 165337,
+      "sha256": "e448ac9e3f16c29eb27af3012efe21052daa78fabfb34cd6dff2f69ee3bd3cdb"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_ca.qm",
+      "size_bytes": 210159,
+      "sha256": "52e94fcc9490889b55812c5433d009b44bdc2dc3170eb55b1af444ef4aae1d7f"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_cs.qm",
+      "size_bytes": 174701,
+      "sha256": "03028b42df5479270371e4c3bdc7df2f56cbbe6dda956a2864ac6f6415861fe8"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_da.qm",
+      "size_bytes": 181387,
+      "sha256": "7d1e5ca3310b54d104c19bf2abd402b38e584e87039a70e153c4a9af74b25c22"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_de.qm",
+      "size_bytes": 220467,
+      "sha256": "553c046835db9adef15954fa9a576625366ba8bfd16637038c4bcd28e5ebace1"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_en.qm",
+      "size_bytes": 16,
+      "sha256": "9959b510b15d18937848ad13007e30459d2e993c67e564badbfc18f935695c85"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_es.qm",
+      "size_bytes": 165170,
+      "sha256": "4ffda56ba3bb5414ab0482d1dde64a6f226e3488f6b7f3f11a150e01f53fa4c8"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_fi.qm",
+      "size_bytes": 179941,
+      "sha256": "e47fe13713e184d07fa4495dde0c589b0e8f562e91574a3558a9363443a4fa72"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_fr.qm",
+      "size_bytes": 166167,
+      "sha256": "edb32a933cef376a2636634e14e2977ced6284e4aa9a4ac7e2292f9ca54c384a"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_gd.qm",
+      "size_bytes": 189580,
+      "sha256": "63b439dd44139aa3aed54c2ebe03fa9bc77f22c14ed8fba8eff2608445bb233d"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_he.qm",
+      "size_bytes": 138690,
+      "sha256": "e1ebca16afe8994356f81ca007fbdb9ddf865842010fe908923d873b687cad3f"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_hu.qm",
+      "size_bytes": 160494,
+      "sha256": "c61b67bb9d1e84f0ab0792b6518fe055414a68e44d0c7bc7c862773800fa8299"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_it.qm",
+      "size_bytes": 161172,
+      "sha256": "7c7dc8b45bf4e41fec60021ab13d9c7655be007b8123db8d7537a119eb64a366"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_ja.qm",
+      "size_bytes": 129911,
+      "sha256": "cba382acc44d3680d400f2c625de93d0c4bd72a90102769edfd1fe91cb9b617b"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_ko.qm",
+      "size_bytes": 156799,
+      "sha256": "0179ed1b136e1cb3f583351eaa2c545ba3d83a6ee3f82c32505926a1a5f5f183"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_lv.qm",
+      "size_bytes": 153608,
+      "sha256": "846e047573ae40c83671c3ba7f73e27efc24b98c82701da0df9973e574178bb2"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_pl.qm",
+      "size_bytes": 162982,
+      "sha256": "ce99032a3b0bf8abad758895cc22837088ead99fd2d2514e2d180693081cfe57"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_ru.qm",
+      "size_bytes": 203767,
+      "sha256": "3da6605668f9178d11a838c4515478084dcfb4f9cf22f99d7a92b492db9c224b"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_sk.qm",
+      "size_bytes": 125763,
+      "sha256": "d586ae2c314074cf398417fdecb40709d5478dfeb0a67c2fe60d509ee9b59ed7"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_tr.qm",
+      "size_bytes": 194487,
+      "sha256": "6a0bf6e70e7920c2b193e76e92f78f315936955d3b06ac039d917f2e06c43281"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_uk.qm",
+      "size_bytes": 158274,
+      "sha256": "51b8ff55b37dc5907d637a8ddda12fbe816852b0244c74eb4f0fb84867a786e0"
+    },
+    {
+      "path": "_internal/PyQt5/Qt5/translations/qtbase_zh_TW.qm",
+      "size_bytes": 127849,
+      "sha256": "085d29eaf9bbb788b2f2503d74a1ef963a9411ceb600441254ce49a120e1ab63"
+    },
+    {
+      "path": "_internal/PyQt5/QtCore.pyd",
+      "size_bytes": 1957888,
+      "sha256": "42ae26e963e3afeadfc0941b40ddca231fae904c628e8a49f6dc9aa08fafe149"
+    },
+    {
+      "path": "_internal/PyQt5/QtGui.pyd",
+      "size_bytes": 2006016,
+      "sha256": "b95e3d45c4c9c067ccb2cefe714f38316dd4e38562729bb0ed1ece6de0df834c"
+    },
+    {
+      "path": "_internal/PyQt5/QtWidgets.pyd",
+      "size_bytes": 3994624,
+      "sha256": "8122696cd8f20cff548db63c5f3c221b16cf8b392e7b9239f85d6853ef3517d0"
+    },
+    {
+      "path": "_internal/PyQt5/sip.cp311-win32.pyd",
+      "size_bytes": 95232,
+      "sha256": "f83b827fd06e97844679baaa68b3f18a72a265d63a6bcb79404d674b2c13bbcc"
+    },
+    {
+      "path": "_internal/Templates/OSX-100 Multi Mode COC Template 1 (48max).xlsx",
+      "size_bytes": 59184,
+      "sha256": "6c75b37b65f119d0453d5b671d888afd179d98e8776ee4dcef2ba76b5818e836"
+    },
+    {
+      "path": "_internal/Templates/OSX-100 Multi Mode COC Template 2 (45max).xlsx",
+      "size_bytes": 37735,
+      "sha256": "cd4ffa2c9e622803960fc49ee6815df958c8a5c344b8857fba40fa6ee6f35ea6"
+    },
+    {
+      "path": "_internal/Templates/OSX-100 Single Mode COC Template 1 (48max).xlsx",
+      "size_bytes": 59181,
+      "sha256": "14b5763d8f9d056d6c7ea955051c2fa0d635a8b1bb52d2abdb19949406974b41"
+    },
+    {
+      "path": "_internal/Templates/OSX-100 Single Mode COC Template 2 (45max).xlsx",
+      "size_bytes": 37752,
+      "sha256": "2a97209b5b97776af672b56bf17329ae94fd00716e711c0bd7a2c5a9b6afd7f7"
+    },
+    {
+      "path": "_internal/Templates/OSX-150 Single Mode COC Template 1 (48max).xlsx",
+      "size_bytes": 59187,
+      "sha256": "e4c44e6783d398021aa675647d292d9773567f3ded081764096b7e5f0dd78f29"
+    },
+    {
+      "path": "_internal/Templates/OSX-150 Single Mode COC Template 2 (45max) (1310only).xlsx",
+      "size_bytes": 38013,
+      "sha256": "5cde9b2da33dd5d90dcd4fccbd03315136f11c5aaa0677faa8d8100393cb5f69"
+    },
+    {
+      "path": "_internal/Templates/OSX-150 Single Mode COC Template 2 (45max) (1550only).xlsx",
+      "size_bytes": 38018,
+      "sha256": "d505c1dac7b6400ec67d5a29a7faba12f943d1d58b1c37cfa629bf2fc6f87a8a"
+    },
+    {
+      "path": "_internal/Templates/OSX-150 Single Mode COC Template 2 (45max).xlsx",
+      "size_bytes": 37759,
+      "sha256": "8eee6f2b7e0e22852561b717364224e4b50c86b9ef61e15eee60c783e304bf6a"
+    },
+    {
+      "path": "_internal/_asyncio.pyd",
+      "size_bytes": 57112,
+      "sha256": "06e8fbe984c071aba8afd4295c51118ea130b434c8ca5a0b1f5ce3ba153e791b"
+    },
+    {
+      "path": "_internal/_bz2.pyd",
+      "size_bytes": 81688,
+      "sha256": "f2f775916f24d7b949b68d460fd34cdc86825f542b3d6207733b84106cb43e2e"
+    },
+    {
+      "path": "_internal/_ctypes.pyd",
+      "size_bytes": 108312,
+      "sha256": "157f928b0bf79b7cab8f67b5ccaefee6cfd81e8d417eac77ac830b173488f997"
+    },
+    {
+      "path": "_internal/_decimal.pyd",
+      "size_bytes": 198424,
+      "sha256": "82da78dd1a701e5d3560db1c9b5069d7eb55918a7ea84ccaa8e9706220866185"
+    },
+    {
+      "path": "_internal/_elementtree.pyd",
+      "size_bytes": 116504,
+      "sha256": "3db741bea8eee095b889bdcf55e2457adffd87557259000c5e2b08b531ceff72"
+    },
+    {
+      "path": "_internal/_hashlib.pyd",
+      "size_bytes": 49944,
+      "sha256": "c6cb5b01ac5f2c18d99540960855bef93ef177557c3d73cb8599186d4a08c130"
+    },
+    {
+      "path": "_internal/_lzma.pyd",
+      "size_bytes": 149272,
+      "sha256": "03da5f3cfbd22c024bc30623123d6eb200d8cd51fd6911a26dba9c6bd742dfdc"
+    },
+    {
+      "path": "_internal/_multiprocessing.pyd",
+      "size_bytes": 29976,
+      "sha256": "91758225ea7c110ff703214a5e20ef6109e34373477a668aae3ecf565695f452"
+    },
+    {
+      "path": "_internal/_overlapped.pyd",
+      "size_bytes": 43288,
+      "sha256": "0ace22e9c30f9ab3ab7f292e17949fdfd3e7f0d4121464bea2aa7170eee8d289"
+    },
+    {
+      "path": "_internal/_queue.pyd",
+      "size_bytes": 29464,
+      "sha256": "1cc522afa8efd21280af65ac3015c1439cc6654ecc88053dd76a491ec1a3fbe4"
+    },
+    {
+      "path": "_internal/_socket.pyd",
+      "size_bytes": 68888,
+      "sha256": "f819d0444aeff705aea0f011f3787a04220f426eef0130a899b84d4848f78627"
+    },
+    {
+      "path": "_internal/_ssl.pyd",
+      "size_bytes": 157464,
+      "sha256": "b48adf6f1286a0f2dd8a4442fe8a2200db7addd8400dfe99080556f815d40cff"
+    },
+    {
+      "path": "_internal/_uuid.pyd",
+      "size_bytes": 23320,
+      "sha256": "5ca04e3c06ccae8e63afa25f9acc0df1f28afe6bf97e4d1995dee68e3af7141d"
+    },
+    {
+      "path": "_internal/assets/C&C lulu white eyes.png",
+      "size_bytes": 54207,
+      "sha256": "04d23b8fe18df94917b86908f15cb8a4e032abd882c6621113162760a596d883"
+    },
+    {
+      "path": "_internal/assets/C&C lulu.png",
+      "size_bytes": 53795,
+      "sha256": "008fbc146eec4cfbd90f033ab09a2af62c1e5e7ce2aa4f4527620b7ac58cfeaf"
+    },
+    {
+      "path": "_internal/assets/Lulu - C&C-white_square.ico",
+      "size_bytes": 41086,
+      "sha256": "221f3ec53c571dcf8918df224b82dfc4f64563641cd0b0b5e891b4c4ef3cf568"
+    },
+    {
+      "path": "_internal/base_library.zip",
+      "size_bytes": 1443565,
+      "sha256": "435fbb0ca6b55610fbed552154bc12977c4a241e2d2189bbfebfce895ec8c9ee"
+    },
+    {
+      "path": "_internal/infrastructure/database/sql_migrations/0001_initial_schema.sql",
+      "size_bytes": 15074,
+      "sha256": "f095e8a3ae0a42e67e667d5012a415cee7dfb841f5cf808849ea88b44b39c142"
+    },
+    {
+      "path": "_internal/infrastructure/database/sql_migrations/0002_nonnegative_measurement_losses.sql",
+      "size_bytes": 190,
+      "sha256": "edaf79e3e2425fb26dc4c58feb719611efeeb5f771642c47fb2a49c3a4dafe15"
+    },
+    {
+      "path": "_internal/infrastructure/database/sql_migrations/0003_station_number.sql",
+      "size_bytes": 234,
+      "sha256": "25683e0eb4716937f7e0997b5767d01d98f629ffe43d8c6072ce62cd78ea39ed"
+    },
+    {
+      "path": "_internal/infrastructure/database/sql_migrations/0004_replacement_analysis_history.sql",
+      "size_bytes": 6255,
+      "sha256": "26802493171d32137d6ebc843e125598811d832cd0f7b5fff336b72cf4f935de"
+    },
+    {
+      "path": "_internal/infrastructure/database/sql_migrations/0005_iterative_replacement_analysis.sql",
+      "size_bytes": 1903,
+      "sha256": "571c208a5c59d496abb5abed49648bea1394e0d3b64cb3a43ac0e7fa3c32d602"
+    },
+    {
+      "path": "_internal/infrastructure/database/sql_migrations/0006_authoritative_channel_roles.sql",
+      "size_bytes": 6884,
+      "sha256": "e375de8ad2b14b5c5ff96f008a037e665aedee8a0e3c8be8f51f9f6385c7143a"
+    },
+    {
+      "path": "_internal/infrastructure/database/sql_migrations/0007_run_test_sessions.sql",
+      "size_bytes": 3021,
+      "sha256": "3603c734b6832f70414fa026b4ca91b33fb7f9a70fd7c9794b713b5f4cc4d8c3"
+    },
+    {
+      "path": "_internal/infrastructure/database/sql_migrations/0008_switch_cli_firmware.sql",
+      "size_bytes": 397,
+      "sha256": "1d469587455c30c1f85d6d3f9716c5f16a7efeeb21f335f8bddaf44b31ccb93a"
+    },
+    {
+      "path": "_internal/libcrypto-3.dll",
+      "size_bytes": 3500312,
+      "sha256": "7de51a1913ca3b10027f83d99ccccb166d6a3c06ca5d6358f260342dbacdbf6a"
+    },
+    {
+      "path": "_internal/libffi-8.dll",
+      "size_bytes": 35088,
+      "sha256": "b982741576a050860c3f3608c7b269dbd35ab296429192b8afa53f1f190069c0"
+    },
+    {
+      "path": "_internal/libssl-3.dll",
+      "size_bytes": 635672,
+      "sha256": "b777ccc04c05ca5b0a6ff68e6c46ad9837dc02311ee132ad6a81910f4a1ed54f"
+    },
+    {
+      "path": "_internal/pyexpat.pyd",
+      "size_bytes": 173848,
+      "sha256": "b1a9d71229caeeed9dcdc5f20e05e1c58e484bc120cc640bffd2977a4841065b"
+    },
+    {
+      "path": "_internal/pyodbc.cp311-win32.pyd",
+      "size_bytes": 116224,
+      "sha256": "aa67155da77a9982149ca3ec8fcee63cdd1bc6650130fd955f5a474a4a183692"
+    },
+    {
+      "path": "_internal/python3.dll",
+      "size_bytes": 66840,
+      "sha256": "4e5d4e72033eda5cd5e6e30e6ddaed4f4ff82c41f3ea89ffce2e9fb7d7b9f370"
+    },
+    {
+      "path": "_internal/python311.dll",
+      "size_bytes": 4988696,
+      "sha256": "4c70503cd8ec785604eae405d0e59aaf649b6a62d284deccebeaa51da47d6c6c"
+    },
+    {
+      "path": "_internal/select.pyd",
+      "size_bytes": 27416,
+      "sha256": "2af9f8340f380b51dc0673d5e458caf3e56f3a395f6884962c71f9293391c70b"
+    },
+    {
+      "path": "_internal/unicodedata.pyd",
+      "size_bytes": 1132312,
+      "sha256": "d3dce2bf827156d0b94a78059f1c2504e8337b90b23f758a125fa38e047fe684"
+    }
+  ]
+}

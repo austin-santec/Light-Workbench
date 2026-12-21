@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from config.database_config import DatabaseSettings
 from infrastructure.database.connection import (
@@ -116,6 +117,26 @@ class DatabaseSettingsTests(unittest.TestCase):
         self.assertEqual(fields["database_name"], "LWBTestDB")
         self.assertNotIn("password", fields)
         self.assertNotIn("connection_string", fields)
+
+    def test_runtime_routes_full_and_light_checks_without_eager_probe(self):
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "infrastructure.database.runtime.DatabaseDiagnosticsService"
+        ) as diagnostics_type:
+            workflow = build_database_primary_workflow(
+                database_config_path=Path(directory) / "database.ini"
+            )
+            diagnostics = diagnostics_type.return_value
+            diagnostics.check.assert_not_called()
+            diagnostics.check_connectivity.assert_not_called()
+            workflow.check_health()
+            diagnostics.check.assert_called_once_with(
+                workflow.database_settings, record_event=False
+            )
+            workflow.check_connectivity()
+            diagnostics.check_connectivity.assert_called_once_with(workflow.database_settings)
+            diagnostics.check.reset_mock()
+            workflow.check_ready()
+            diagnostics.check.assert_called_once_with(workflow.database_settings)
 
     def test_non_secret_settings_round_trip(self):
         with tempfile.TemporaryDirectory() as directory:

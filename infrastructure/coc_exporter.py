@@ -84,9 +84,11 @@ class FileCocExporter:
         return _template_filename_for_channel_count(channel_count)
 
     def template_filename_for_profile(
-        self, model: str, wavelength_mode: str, channel_count: int
+        self, model: str, wavelength_mode: str, channel_count: int, report_wavelengths_nm=None
     ) -> str:
         """Return the approved filename for a model, mode, and capacity."""
+        if report_wavelengths_nm is not None:
+            return _template_filename_for_profile(model, wavelength_mode, channel_count, report_wavelengths_nm)
         return _template_filename_for_profile(model, wavelength_mode, channel_count)
 
     def export(
@@ -103,6 +105,9 @@ class FileCocExporter:
         coc_attempt_id: str | None = None,
         switch_model: str = "OSX-150",
         wavelength_mode: str = "SM",
+        report_wavelengths_nm=None,
+        provenance=None,
+        fail_limit_db: float | None = None,
     ) -> Path:
         """Create a COC workbook from the template without altering it."""
         try:
@@ -118,6 +123,9 @@ class FileCocExporter:
                 export_timestamp=export_timestamp,
                 switch_model=switch_model,
                 wavelength_mode=wavelength_mode,
+                **({"report_wavelengths_nm": report_wavelengths_nm} if report_wavelengths_nm is not None else {}),
+                **({"provenance": provenance} if provenance is not None else {}),
+                **({"fail_limit_db": fail_limit_db} if fail_limit_db is not None else {}),
             )
         except Exception as error:
             self._record(

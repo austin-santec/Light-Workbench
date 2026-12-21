@@ -92,10 +92,12 @@ class DatabasePrimaryRunWorkflow:
         *,
         database_settings=None,
         health_check=None,
+        connectivity_check=None,
     ) -> None:
         self.repositories = repositories
         self._readiness_check = readiness_check
         self._health_check = health_check or readiness_check
+        self._connectivity_check = connectivity_check
         self._support_logger = support_logger
         self.database_settings = database_settings
         self.assignments = UnitSwitchAssignmentWorkflow(
@@ -116,6 +118,15 @@ class DatabasePrimaryRunWorkflow:
         """Run the quiet readiness probe used by the background monitor."""
 
         return self._health_check()
+
+    def check_connectivity(self):
+        """Use a lightweight probe when composed, otherwise retain full checking."""
+
+        return (
+            self._connectivity_check()
+            if self._connectivity_check is not None
+            else self.check_health()
+        )
 
     def start_new_run(
         self,
@@ -304,6 +315,12 @@ class DatabasePrimaryRunWorkflow:
 
     def refresh(self, run_id: int) -> DatabaseRunContext:
         return self.load_run(run_id, load_source="refresh")
+
+    def load_coc_snapshot(self, unit_id: int):
+        """Read current unit COC sources without publishing another loaded run."""
+        from application.coc_database import load_database_coc_snapshot
+
+        return load_database_coc_snapshot(self, unit_id)
 
     def list_for_unit(self, unit_id: int) -> tuple[DatabaseRunContext, ...]:
         with self._read_session():

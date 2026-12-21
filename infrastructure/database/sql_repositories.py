@@ -104,6 +104,9 @@ class SqlRepositories(SqlRunSessions):
         """Return the factory's bounded, rollback-only read scope."""
         return self._factory.read_session()
 
+    def coc_read_session(self):
+        return self._factory.coc_read_session()
+
     def get_or_create(self, spec):
         if isinstance(spec, UnitSpec):
             return self._get_or_create_unit(spec)

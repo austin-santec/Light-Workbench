@@ -76,6 +76,11 @@ class InMemoryRepositories(MemoryRunSessions):
         """Match the SQL load-session contract without adding persistence."""
         yield self
 
+    @contextmanager
+    def coc_read_session(self):
+        with self._lock:
+            yield self
+
     def _next(self, name: str) -> int:
         value = self._next_ids.get(name, 0) + 1
         self._next_ids[name] = value

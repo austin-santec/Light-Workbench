@@ -324,7 +324,7 @@ class BandWorkflowTests(unittest.TestCase):
     def test_resume_requires_fresh_detection_and_cancel_does_not_resume(self):
         window = self.window()
         with patch.object(window, "_band_connected", return_value=True), patch.object(
-            window.switch_band_controller, "request"
+            window, "_request_band_detection"
         ) as request:
             self.assertFalse(window._band_start_gate([1], True))
         request.assert_called_once_with()
@@ -425,7 +425,7 @@ class BandWorkflowTests(unittest.TestCase):
                     "current_and_default", 0, 0
                 )
                 with patch.object(window, "_band_connected", return_value=True), patch.object(
-                    window.switch_band_controller, "request"
+                    window, "_request_band_detection"
                 ) as request:
                     self.assertFalse(window._band_start_gate([1], mode == "retest"))
                 request.assert_called_once_with()

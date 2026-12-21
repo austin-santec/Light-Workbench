@@ -20,6 +20,7 @@ from hardware.device_identity import device_info_for
 from hardware.factory import HardwareFactory
 from domain.support_events import SupportEventCategory, SupportLogLevel
 from application.idle_live import IDLE_LIVE_OWNER, IdleLiveContext
+from domain.switch_metadata import SwitchMetadataResult
 
 
 class HardwareConnectionManager(QObject):
@@ -233,6 +234,51 @@ class HardwareConnectionManager(QObject):
 
         future.add_done_callback(notify)
         return future
+
+    def request_switch_metadata(self, band_request_id: str, firmware_request_id: str) -> Future:
+        """Collect connection metadata once, publishing independent band/fw results."""
+        future = self._submit(self._query_switch_metadata)
+
+        def notify(completed):
+            try:
+                result = completed.result()
+            except Exception as error:
+                result = SwitchMetadataResult(band_error=error, firmware_error=error)
+            self.switch_band_operation_finished.emit(
+                band_request_id, "detect", result.band, result.band_error
+            )
+            self.switch_firmware_query_finished.emit(
+                firmware_request_id, result.firmware, result.firmware_error
+            )
+
+        future.add_done_callback(notify)
+        return future
+
+    def _query_switch_metadata(self):
+        token = object()
+        capability = HardwareCapability.OPTICAL_SWITCH
+        self._acquire(capability, token, "Switch metadata", connect_if_needed=False)
+        try:
+            with self._lock:
+                device = self._devices[capability]
+            if callable(getattr(device, "get_connection_metadata", None)):
+                result = self.invoke(capability, token, "get_connection_metadata")
+                if not isinstance(result, SwitchMetadataResult):
+                    raise ValueError("No valid switch metadata result was returned.")
+                return result
+            # Optional combined capability: other adapters retain their own calls.
+            band, band_error, firmware, firmware_error = None, None, None, None
+            try:
+                band = self.invoke(capability, token, "get_band_state")
+            except Exception as error:
+                band_error = error
+            try:
+                firmware = self.invoke(capability, token, "get_cli_firmware")
+            except Exception as error:
+                firmware_error = error
+            return SwitchMetadataResult(band, band_error, firmware, firmware_error)
+        finally:
+            self._release(capability, token)
 
     def _query_switch_firmware(self):
         token = object()
@@ -702,7 +748,7 @@ class HardwareConnectionManager(QObject):
         except Exception as error:
             # A rejected/unsupported CLI register or TCP failure must not tear
             # down the otherwise usable USB/SCPI connection (manual fallback).
-            if method_name not in {"get_band_state", "change_band", "read_current_band", "get_cli_firmware"} or getattr(
+            if method_name not in {"get_band_state", "change_band", "read_current_band", "get_cli_firmware", "get_connection_metadata"} or getattr(
                 error, "communication_failure", False
             ):
                 self._mark_failed(capability, device, error)

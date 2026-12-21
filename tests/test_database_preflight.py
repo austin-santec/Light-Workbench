@@ -1,10 +1,11 @@
 import unittest
+from unittest.mock import MagicMock, patch
 
 from application.database_diagnostics import DatabaseDiagnosticsService
 from config.database_config import DatabaseSettings
-from infrastructure.database.connection import DatabaseErrorCategory
+from infrastructure.database.connection import DatabaseConnectionFactory, DatabaseErrorCategory
 from infrastructure.database.migrations import AppliedMigration, discover_migrations
-from infrastructure.database.preflight import check_database_preflight
+from infrastructure.database.preflight import check_database_connectivity, check_database_preflight
 
 
 class _Cursor:
@@ -151,6 +152,89 @@ class DatabasePreflightTests(unittest.TestCase):
         )
 
         self.assertTrue(result.ready)
+        self.assertEqual(logger.records, [])
+
+
+class DatabaseConnectivityTests(unittest.TestCase):
+    def _factory(self, *, database_name="LWBTestDB", error=None):
+        connection = MagicMock()
+        cursor = connection.cursor.return_value
+        cursor.fetchone.return_value = (database_name,)
+        if error is not None:
+            cursor.execute.side_effect = error
+        settings = DatabaseSettings(connection_timeout_seconds=3, command_timeout_seconds=7)
+        connector = MagicMock(return_value=connection)
+        factory = DatabaseConnectionFactory(settings, connector=connector)
+        return factory, connection, cursor, connector
+
+    def test_one_read_only_query_no_migration_access_and_all_resources_closed(self):
+        factory, connection, cursor, connector = self._factory()
+        with patch(
+            "infrastructure.database.preflight.discover_migrations",
+            side_effect=AssertionError("Periodic checks must not read migration files"),
+        ), patch(
+            "infrastructure.database.preflight.MigrationRunner",
+            side_effect=AssertionError("Periodic checks must not read migration history"),
+        ):
+            result = check_database_connectivity(factory)
+        self.assertTrue(result.connected)
+        self.assertFalse(hasattr(result, "current_schema_version"))
+        cursor.execute.assert_called_once_with("SELECT DB_NAME()")
+        cursor.close.assert_called_once_with()
+        connection.close.assert_called_once_with()
+        connection.commit.assert_not_called()
+        self.assertEqual(connection.timeout, 7)
+        self.assertEqual(connector.call_args.kwargs["timeout"], 3)
+        self.assertFalse(connector.call_args.kwargs["autocommit"])
+
+    def test_wrong_database_or_missing_identity_is_not_connected(self):
+        for row in [("OtherDatabase",), None, (None,)]:
+            with self.subTest(row=row):
+                factory, connection, cursor, _connector = self._factory()
+                cursor.fetchone.return_value = row
+                result = check_database_connectivity(factory)
+                self.assertFalse(result.connected)
+                self.assertEqual(result.category, DatabaseErrorCategory.CONFIGURATION)
+                cursor.close.assert_called_once_with()
+                connection.close.assert_called_once_with()
+
+    def test_query_failures_classified_without_leaking_details_and_resources_closed(self):
+        for detail, category in [
+            ("HYT00 timeout PWD=secret", DatabaseErrorCategory.TIMEOUT),
+            ("28000 Login failed PWD=secret", DatabaseErrorCategory.AUTHENTICATION),
+            ("08S01 connection lost PWD=secret", DatabaseErrorCategory.SERVER_UNAVAILABLE),
+            ("229 permission denied PWD=secret", DatabaseErrorCategory.PERMISSION_DENIED),
+        ]:
+            with self.subTest(category=category):
+                factory, connection, cursor, _connector = self._factory(error=RuntimeError(detail))
+                result = check_database_connectivity(factory)
+                self.assertFalse(result.connected)
+                self.assertEqual(result.category, category)
+                self.assertNotIn("secret", repr(result))
+                cursor.close.assert_called_once_with()
+                connection.close.assert_called_once_with()
+
+    def test_connection_failure_is_classified_without_opening_cursor(self):
+        factory, connection, _cursor, connector = self._factory()
+        connector.side_effect = RuntimeError("28000 Login failed PWD=secret")
+        result = check_database_connectivity(factory)
+        self.assertFalse(result.connected)
+        self.assertEqual(result.category, DatabaseErrorCategory.AUTHENTICATION)
+        self.assertNotIn("secret", repr(result))
+        connection.cursor.assert_not_called()
+
+    def test_cleanup_failure_is_not_reported_as_success(self):
+        factory, connection, cursor, _connector = self._factory()
+        cursor.close.side_effect = RuntimeError("08S01 close failed")
+        result = check_database_connectivity(factory)
+        self.assertFalse(result.connected)
+        connection.close.assert_called_once_with()
+
+    def test_connectivity_diagnostics_do_not_emit_full_preflight_event(self):
+        factory, _connection, _cursor, _connector = self._factory()
+        logger = _Logger()
+        result = DatabaseDiagnosticsService(logger, factory=factory).check_connectivity(factory.settings)
+        self.assertTrue(result.connected)
         self.assertEqual(logger.records, [])
 
 

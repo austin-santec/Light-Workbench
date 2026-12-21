@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "application": "Light Workbench",
+  "version": "1.36.0",
+  "build_id": "3476bc8d0ab24f6cb99626e7a5f61543",
+  "required_schema_version": 8,
+  "released_at_utc": "2026-12-21T17:03:03.047775+00:00",
+  "archive_name": "LightWorkbench.zip",
+  "archive_size_bytes": 35009182,
+  "archive_sha256": "6f190837edbc6bec6deb078f55324b65cf056c7fd1438a36e1c1bab57284af9f",
+  "database_notice": ""
+}

@@ -5,7 +5,7 @@ import time
 import traceback
 import uuid
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from PyQt5.QtCore import (
@@ -223,6 +223,8 @@ from ui.admin_config import AdminConfigDialog, AdminPasswordDialog
 from ui.timing_profiles import TimingProfilesDialog
 from ui.reading_history import ReadingHistoryDialog
 from ui.coc_export_dialog import CocExportDialog, format_optimization_warning
+from ui.coc_snapshot_loader import read_coc_snapshot
+from domain.coc_report import report_wavelengths
 from ui.switch_ip import SwitchIpAddressDialog
 from ui.database_reports import DatabaseReportsDialog
 from ui.database_replacements import DatabaseReplacementDialog
@@ -235,6 +237,7 @@ from ui.switch_band import SwitchBandPanel
 from ui.switch_band_workflow import SwitchBandWorkflowMixin
 from ui.switch_firmware import SwitchFirmwareWorkflowMixin
 from ui.idle_live_workflow import IdleLiveWorkflowMixin
+from ui.reading_table import ReadingTablePresenter, ReadingTableRow
 from application.idle_live import IDLE_LIVE_OWNER
 from domain.support_events import SupportEventCategory, SupportLogLevel
 from config.app_config import DEFAULT_PATHS
@@ -874,6 +877,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
         database_health_probe=None,
         database_health_task_runner=None,
         operator_session: OperatorSession | None = None,
+        database_connectivity_probe=None,
     ):
         super().__init__()
         # The normal GUI entry point always supplies a confirmed session.
@@ -883,6 +887,8 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
         self.current_run_workflow = None
         self._hardware_connection_operation_active = False
         self._hardware_identity_mismatch = False
+        self._hardware_start_intent = None
+        self._hardware_start_waiting = False
         self._connection_change_message = ""
         self._post_run_recommendation_prompt_workflow_id = None
         self._post_run_recommendation_prompted = False
@@ -909,6 +915,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                 and database_health_probe is not None
             ),
             probe=database_health_probe,
+            connectivity_probe=database_connectivity_probe,
             support_logger=self.support_logger,
             task_runner=database_health_task_runner,
             parent=self,
@@ -1925,8 +1932,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
             and not results[HardwareCapability.OPTICAL_SWITCH]
             and self._band_connected()
         ):
-            QTimer.singleShot(0, self.refresh_switch_band)
-            QTimer.singleShot(0, self.refresh_switch_firmware)
+            QTimer.singleShot(0, self.refresh_connection_metadata)
 
     @staticmethod
     def _hardware_capability_label(capability):
@@ -2346,6 +2352,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
 
         hardware_setup_layout.addWidget(QLabel("Switch serial:"), 3, 0)
         self.hardware_switch_serial = QLineEdit()
+        self.hardware_switch_serial.textEdited.connect(self._firmware_physical_serial_edited)
         hardware_setup_layout.addWidget(self.hardware_switch_serial, 3, 1)
         hardware_setup_layout.addWidget(QLabel("Part number:"), 3, 2)
         self.hardware_part_number = QComboBox()
@@ -2701,6 +2708,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.horizontalHeader().setStretchLastSection(True)
+        self.reading_table_presenter = ReadingTablePresenter(self.table)
         self._refresh_wavelength_mode_ui()
         table_panel_layout.addWidget(self.table)
 
@@ -3819,6 +3827,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
         wavelengths = self.measurement_configuration.opm_wavelengths_nm
         self.table.clearContents()
         self.table.setRowCount(0)
+        self.reading_table_presenter.reset()
         self.table.setColumnCount(4)
         self.table.setHorizontalHeaderLabels(
             [
@@ -4770,11 +4779,15 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
         )
 
     def coc_template_path(
-        self, front_panel_channel_count=45, switch_model="OSX-150", wavelength_mode="SM"
+        self, front_panel_channel_count=45, switch_model="OSX-150", wavelength_mode="SM", report_wavelengths_nm=None
     ):
         """Resolve the validated template for a model, mode, and capacity."""
         model = normalize_switch_model(switch_model)
         mode = str(wavelength_mode or "SM").strip().upper()
+        if report_wavelengths_nm is not None and len(report_wavelengths_nm) == 1:
+            filename = self.coc_exporter.template_filename_for_profile(model, mode, front_panel_channel_count, report_wavelengths_nm)
+            roots = [Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)), Path(sys.executable).parent] if getattr(sys, "frozen", False) else [Path(__file__).resolve().parent]
+            return next((root / "Templates" / filename for root in roots if (root / "Templates" / filename).is_file()), roots[0] / "Templates" / filename)
         capacity = 45 if int(front_panel_channel_count) <= 45 else 48
         configured = self.settings.value(
             self._coc_template_setting_key(model, mode, capacity), ""
@@ -6410,116 +6423,146 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                 "Verify the hardware connection before starting this run."
             )
             return
-        if not self._band_start_gate(channels, retest):
-            return
-        if not self._firmware_start_gate(channels, retest):
-            return
         try:
+            self._hardware_start_waiting = False
             return self._start_hardware(channels=channels, retest=retest)
         finally:
             # A declined/blocked new-run start must not leave session values
             # displayed as if they belonged to the historical loaded run.
-            if self.operator_session is not None:
-                self._restore_operator_setup()
-            if self.run_data is not None:
-                self.hardware_operating_band.setCurrentText(
-                    self.run_data.metadata.get("Operating band", "O band")
-                )
+            if not self._hardware_start_waiting:
+                self._cancel_hardware_start_intent()
             self._refresh_band_controls()
 
-    def _start_hardware(self, channels=None, retest=False):
+    def _cancel_hardware_start_intent(self) -> None:
+        self._hardware_start_intent = None
+        self._hardware_start_waiting = False
+        if self.operator_session is not None:
+            self._restore_operator_setup()
+        if self.run_data is not None:
+            self.hardware_operating_band.setCurrentText(
+                self.run_data.metadata.get("Operating band", "O band")
+            )
+
+    def _hardware_start_signature(self):
+        metadata = self._current_hardware_identity()
+        metadata.pop("Operating band", None)  # Fresh detection may fill this field.
+        reference = self.reference_session.snapshot
+        return (
+            id(self.run_data), tuple(sorted(metadata.items())),
+            self.hardware_run_number.value(), self.hardware_run_purpose.currentData(),
+            self.hardware_channel_mode.currentText(), self.hardware_single_channel.value(),
+            self.hardware_channel_ranges.text(), self.manual_channel_order_checkbox.isChecked(),
+            self.measurement_configuration, self.active_timing_profile,
+            tuple(sorted((key, repr(profile.as_dict())) for key, profile in self.limit_profiles.items())),
+            self.operator_session, self.admin_session.is_active,
+            reference.snapshot_id if reference is not None else "",
+            self.reference_session.is_valid,
+        )
+
+    def _start_hardware(self, channels=None, retest=False, *, run_mode_override=None):
         if self._pending_timing_finish is not None:
             QMessageBox.warning(self, "Timing save pending", "Use Retry Timing Save before starting another test session.")
             return
         if self.hardware_run_active:
             return
-        selected_extra_only = self._is_extra_only_channel_mode()
-        run_mode = "new"
-        if not retest and self.run_data is not None:
-            run_mode = self.choose_hardware_run_mode()
-            if run_mode is None:
+        intent = self._hardware_start_intent
+        if intent is not None:
+            if intent["signature"] != self._hardware_start_signature():
+                self.statusBar().showMessage("Setup changed during hardware checks. Select Start Run again.")
                 return
-        if self.run_data is not None and (retest or run_mode == "continue"):
-            session_mode = self._choose_session_mismatch_mode()
-            if session_mode is None:
+            run_mode, retest, channels = intent["run_mode"], intent["retest"], intent["channels"]
+            selected_extra_only = self._is_extra_only_channel_mode()
+        else:
+            selected_extra_only = self._is_extra_only_channel_mode()
+            run_mode = run_mode_override or "new"
+            if not retest and self.run_data is not None and run_mode_override is None:
+                run_mode = self.choose_hardware_run_mode()
+                if run_mode is None:
+                    return
+            if self.run_data is not None and (retest or run_mode == "continue"):
+                session_mode = self._choose_session_mismatch_mode()
+                if session_mode is None:
+                    return
+                if session_mode == "new":
+                    if retest and channels:
+                        # A retest converted to a new run must keep its explicit
+                        # channel selection rather than becoming a full pass.
+                        self.hardware_channel_mode.setCurrentText(
+                            ChannelMode.SPECIFIC_CHANNELS.value
+                        )
+                        self.hardware_channel_ranges.setText(
+                            ", ".join(str(channel) for channel in channels)
+                        )
+                        selected_extra_only = False
+                    run_mode = "new"
+                    retest = False
+            selected_extra_only = self._is_extra_only_channel_mode()
+            if (
+                selected_extra_only
+                and run_mode == "continue"
+                and not self._loaded_run_is_extra_only()
+            ):
+                QMessageBox.warning(
+                    self,
+                    "Start a separate extra-only run",
+                    "Extra channels only is an independent run mode. Choose a new "
+                    "run number instead of continuing a front-panel run.",
+                )
                 return
-            if session_mode == "new":
-                if retest and channels:
-                    # A retest converted to a new run must keep its explicit
-                    # channel selection rather than becoming a full pass.
-                    self.hardware_channel_mode.setCurrentText(
-                        ChannelMode.SPECIFIC_CHANNELS.value
-                    )
-                    self.hardware_channel_ranges.setText(
-                        ", ".join(str(channel) for channel in channels)
-                    )
-                    selected_extra_only = False
-                run_mode = "new"
-                retest = False
-        band_preparation = self._prepare_band_run(run_mode, retest, channels)
-        if band_preparation is None:
-            return
-        run_mode, retest = band_preparation
-        selected_extra_only = self._is_extra_only_channel_mode()
-        if (
-            selected_extra_only
-            and run_mode == "continue"
-            and not self._loaded_run_is_extra_only()
-        ):
-            QMessageBox.warning(
-                self,
-                "Start a separate extra-only run",
-                "Extra channels only is an independent run mode. Choose a new "
-                "run number instead of continuing a front-panel run.",
+            if run_mode == "new" and not retest:
+                self._restore_station_session_default()
+            if not self._authorize_hardware_start(
+                retest=retest,
+                require_station_number=(
+                    self.database_workflow is not None
+                    and run_mode == "new"
+                    and not retest
+                ),
+            ):
+                return
+            if run_mode == "continue" and not self.confirm_existing_run_identity():
+                return
+            if run_mode == "new":
+                self._set_run_purpose_editable(True)
+            purpose = str(self.hardware_run_purpose.currentData() or "production")
+            confirmation_routing_method = self._extra_channel_routing_method_for_run(
+                run_mode
             )
-            return
-        if run_mode == "new" and not retest:
-            self._restore_station_session_default()
-        if not self._authorize_hardware_start(
-            retest=retest,
-            require_station_number=(
-                self.database_workflow is not None
-                and run_mode == "new"
-                and not retest
-            ),
-        ):
-            return
-        if run_mode == "continue" and not self.confirm_existing_run_identity():
-            return
-        if run_mode == "new":
-            self._set_run_purpose_editable(True)
-        purpose = str(self.hardware_run_purpose.currentData() or "production")
-        confirmation_routing_method = self._extra_channel_routing_method_for_run(
-            run_mode
-        )
-        confirmation_text = (
-            (
-                "This will create an extra-channel-only run using %s. Front-panel "
-                "channels will not be measured.\n\nRun purpose: %s\n\nStart "
-                "the hardware run?"
-                % (
-                    confirmation_routing_method.label,
-                    run_purpose_label(purpose),
+            confirmation_text = (
+                (
+                    "This will create an extra-channel-only run using %s. Front-panel "
+                    "channels will not be measured.\n\nRun purpose: %s\n\nStart "
+                    "the hardware run?"
+                    % (
+                        confirmation_routing_method.label,
+                        run_purpose_label(purpose),
+                    )
+                )
+                if selected_extra_only
+                else (
+                    "This will use the connected measurement hardware and optical "
+                    "switch, and it will move the switch.\n\nRun purpose: %s\n\n"
+                    "Start the hardware run?"
+                    % run_purpose_label(purpose)
                 )
             )
-            if selected_extra_only
-            else (
-                "This will use the connected measurement hardware and optical "
-                "switch, and it will move the switch.\n\nRun purpose: %s\n\n"
-                "Start the hardware run?"
-                % run_purpose_label(purpose)
+            confirmation = QMessageBox.question(
+                self,
+                "Start real hardware run",
+                confirmation_text,
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
             )
-        )
-        confirmation = QMessageBox.question(
-            self,
-            "Start real hardware run",
-            confirmation_text,
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
-        )
-        if confirmation != QMessageBox.Yes:
-            return
+            if confirmation != QMessageBox.Yes:
+                return
 
+            # Keep operator decisions across asynchronous checks; never replay dialogs.
+            self._hardware_start_intent = {
+                "run_mode": run_mode, "retest": retest, "channels": channels,
+                "signature": self._hardware_start_signature(),
+            }
+
+        confirmation_routing_method = self._extra_channel_routing_method_for_run(run_mode)
         selected_identity = self._current_hardware_identity()
         selected_run_number = self.hardware_run_number.value()
         selected_unit_directory = None
@@ -6768,6 +6811,31 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
         measurement_timing = self._measurement_timing_for_run(
             "continue" if retest else run_mode
         )
+
+        if not self._band_start_gate(channels, retest):
+            self._hardware_start_waiting = self._pending_band_start is not None
+            return
+        if not self._firmware_start_gate(channels, retest):
+            self._hardware_start_waiting = self._pending_firmware_start is not None
+            return
+        # Hardware/reference state may have changed while asynchronous work ran.
+        result = self._run_start_preflight(
+            require_station_number=self.database_workflow is not None and run_mode == "new" and not retest
+        )
+        if not (result.is_valid_for_admin if self.admin_session.is_active else result.is_valid_for_normal_operator):
+            self._show_preflight_blocked(result)
+            return
+        band_preparation = self._prepare_band_run(run_mode, retest, channels)
+        if band_preparation is None:
+            return
+        if band_preparation != (run_mode, retest):
+            self._hardware_start_intent = None
+            self._band_start_fresh = True
+            return self._start_hardware(channels, False, run_mode_override="new")
+        selected_extra_only = self._is_extra_only_channel_mode()
+        purpose = str(self.hardware_run_purpose.currentData() or "production")
+        confirmation_routing_method = self._extra_channel_routing_method_for_run(run_mode)
+        selected_identity = self._current_hardware_identity()
 
         self._active_extra_only = preparation.extra_only
         if retest:
@@ -9124,7 +9192,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
             self.demo_channel_label.setText(
                 "Invalid negative loss - check the reference or current connection"
             )
-        self.refresh_table()
+        self.refresh_pending_table_row()
         # In Live Write Mode the table may receive many readings before the
         # operator accepts one. Keep the operator's current scroll position
         # until Write IL commits the pending reading.
@@ -11451,6 +11519,10 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                 and self.database_run_context.run.analysis_status == "excluded"
             )
         )
+        if self.database_run_context is not None:
+            # A historical/empty/voided displayed run identifies the unit only.
+            # Fresh preparation decides availability against current database data.
+            coc_eligible = self.run_data is not None
         self.write_coc_button.setEnabled(coc_eligible)
         self.copy_raw_data_button.setEnabled(current_readings)
         self.write_coc_action.setEnabled(coc_eligible)
@@ -11501,8 +11573,21 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
         self.run_recorder.save(self.run_data.measurements)
         self.persist_unit_record()
 
+    def _current_coc_run_options(self):
+        """Read fresh report inputs without changing historical status refreshes."""
+        if self.database_run_context is not None:
+            unit_id = self.database_run_context.unit.unit_id
+            self._coc_preparation_snapshot = read_coc_snapshot(
+                lambda: self.database_workflow.load_coc_snapshot(unit_id), self
+            )
+            return [
+                CocRunOption(self._database_coc_source(context))
+                for context in self._coc_preparation_snapshot.contexts
+            ]
+        return self._coc_run_options()
+
     def _coc_run_options(self):
-        """Return persisted runs for the active unit, including legacy context."""
+        """Return the loaded context's sources for existing status/file workflows."""
         if self.database_run_context is not None:
             context = self.database_run_context
             current = context.run
@@ -11557,14 +11642,16 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
         return message.clickedButton() is write_button
 
     def _select_coc_template(
-        self, front_panel_channel_count, switch_model="OSX-150", wavelength_mode="SM"
+        self, front_panel_channel_count, switch_model="OSX-150", wavelength_mode="SM", report_wavelengths_nm=None
     ):
         model = normalize_switch_model(switch_model)
         mode = str(wavelength_mode or "SM").strip().upper()
-        template = self.coc_template_path(
-            front_panel_channel_count, model, mode
-        )
-        required_capacity = 45 if front_panel_channel_count <= 45 else 48
+        wavelengths = report_wavelengths(model, mode, report_wavelengths_nm)
+        if len(wavelengths) == 1:
+            template = self.coc_template_path(front_panel_channel_count, model, mode, wavelengths)
+        else:
+            template = self.coc_template_path(front_panel_channel_count, model, mode)
+        required_capacity = 45 if front_panel_channel_count <= 45 or len(wavelengths) == 1 else 48
         if template.is_file():
             try:
                 profile = self.coc_exporter.inspect_template_profile(template)
@@ -11575,6 +11662,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                 and profile.model == model
                 and profile.wavelength_mode == mode
                 and profile.capacity == required_capacity
+                and profile.wavelengths_nm == wavelengths
             ):
                 return template
 
@@ -11592,6 +11680,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
             profile.model != model
             or profile.wavelength_mode != mode
             or profile.capacity != required_capacity
+            or profile.wavelengths_nm != wavelengths
         ):
             raise ValueError(
                 "The selected template is %s %s with capacity %d; "
@@ -11605,6 +11694,8 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                     required_capacity,
                 )
             )
+        if len(wavelengths) == 1:
+            return Path(selected)
         self.settings.setValue(
             self._coc_template_setting_key(model, mode, required_capacity),
             selected,
@@ -11774,6 +11865,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
     def write_coc(self):
         """Prepare, validate, and write a complete COC from persisted runs."""
         attempt_id = self._new_coc_attempt_id()
+        self._coc_preparation_snapshot = None
         if self.run_data is None:
             self._record_coc_terminal(
                 attempt_id,
@@ -11784,8 +11876,12 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
             )
             QMessageBox.information(self, "No run loaded", "Load or start a run first.")
             return
+        if self._database_write_request_in_flight or self._database_persistence_waiting_for_ack:
+            self._record_coc_terminal(attempt_id, "blocked", "precondition", reason_code="pending_measurement_save")
+            QMessageBox.information(self, "Measurement save pending", "Finish the pending database save before preparing a COC.")
+            return
         try:
-            options = self._coc_run_options()
+            options = self._current_coc_run_options()
         except Exception as error:
             self._record_coc_terminal(
                 attempt_id,
@@ -11829,14 +11925,35 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
             status="started",
         )
 
-        def prepare(base, count, supplemental):
+        def prepare(base, count, supplemental, wavelengths=None, failure_limit_override=None):
+            snapshot = self._coc_preparation_snapshot
+            replacements = self.completed_replacements
+            spares = self.designated_spares
+            if snapshot is not None:
+                by_id = {item.replacement_id: item for item in snapshot.routing.replacement_history}
+                replacements = [
+                    {"current_port": item.logical_channel, "replacement_port": item.effective_physical_port,
+                     "logical_channel": item.logical_channel,
+                     "recorded_at_utc": by_id[item.latest_replacement_id].replaced_at_utc.isoformat()}
+                    for item in snapshot.routing.channel_map if item.latest_replacement_id in by_id
+                ]
+                spares = snapshot.routing.active_spares
             return self.coc_workflow.prepare(
                 base,
                 count,
                 source_runs=supplemental,
-                completed_replacements=self.completed_replacements,
-                designated_spares=self.designated_spares,
+                completed_replacements=replacements,
+                designated_spares=spares,
+                report_wavelengths_nm=wavelengths,
+                fail_limit_override_db=failure_limit_override,
+                admin_authorized=self.admin_session.is_active,
             )
+
+        def refresh_sources():
+            previous = self._coc_preparation_snapshot
+            options = self._current_coc_run_options()
+            current = self._coc_preparation_snapshot
+            return options, current.context_run_id, current.checked_at_utc, current.fingerprint != previous.fingerprint
 
         def record_blocked_validation(result):
             self._record_coc_event(
@@ -11857,6 +11974,13 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                     else self.run_data.source_path
                 ),
                 validation_blocked_callback=record_blocked_validation,
+                report_prepare_callback=prepare,
+                refresh_sources_callback=refresh_sources if self._coc_preparation_snapshot is not None else None,
+                current_unit=self._coc_preparation_snapshot is not None,
+                preferred_run_id=self._coc_preparation_snapshot.context_run_id if self._coc_preparation_snapshot else None,
+                checked_at_utc=self._coc_preparation_snapshot.checked_at_utc if self._coc_preparation_snapshot else None,
+                admin_allowed=self.admin_session.is_active,
+                override_prepare_callback=prepare,
                 parent=self,
             )
         except Exception as error:
@@ -12018,6 +12142,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                 result.front_panel_channel_count,
                 coc_model,
                 coc_mode,
+                **({"report_wavelengths_nm": result.report_wavelengths_nm} if len(result.report_wavelengths_nm) == 1 else {}),
             )
             if template is None:
                 self._record_coc_event(
@@ -12052,6 +12177,17 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                     )
                     return
                 destination = Path(selected_destination)
+            if self._coc_preparation_snapshot is not None:
+                previous = self._coc_preparation_snapshot
+                self._current_coc_run_options()
+                if previous.fingerprint != self._coc_preparation_snapshot.fingerprint:
+                    self._record_coc_terminal(attempt_id, "blocked", "revalidation", reason_code="source_data_changed")
+                    QMessageBox.warning(self, "COC data changed", "Saved data or mapping changed while preparing the report. Select Write COC again to review the latest result.")
+                    return
+            if result.fail_limit_override_db is not None and not self.admin_session.is_active:
+                self._record_coc_terminal(attempt_id, "blocked", "authorization", reason_code="admin_required")
+                QMessageBox.warning(self, "Administrator mode required", "Administrator mode must remain active to export with a custom COC failure limit.")
+                return
             self._record_coc_event(
                 "export.coc_started",
                 attempt_id,
@@ -12072,6 +12208,9 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                 ),
                 switch_model=coc_model,
                 wavelength_mode=coc_mode,
+                details="Report wavelengths: %s nm; failure limit: %g dB; admin override: %s"
+                % ("/".join(map(str, result.report_wavelengths_nm)), result.fail_limit_db,
+                   result.fail_limit_override_db is not None),
                 status="started",
             )
             output_path = self.coc_exporter.export(
@@ -12085,6 +12224,28 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                 coc_attempt_id=attempt_id,
                 switch_model=coc_model,
                 wavelength_mode=coc_mode,
+                **({"report_wavelengths_nm": result.report_wavelengths_nm} if len(result.report_wavelengths_nm) == 1 else {}),
+                provenance={
+                    "report_wavelengths_nm": result.report_wavelengths_nm,
+                    "publication_fail_limit_db": result.fail_limit_db,
+                    "criteria_run_id": base_run.run_id,
+                    "criteria_run_number": base_run.run_number,
+                    "criteria": dict(result.effective_criteria),
+                    "source_criteria": dict(base_run.criteria or {}),
+                    "failure_limit_override": (
+                        {"original_limit_db": result.original_fail_limit_db,
+                         "export_limit_db": result.fail_limit_db,
+                         "authorized_by": self._operator_initials(),
+                         "authorized_at_utc": datetime.now(timezone.utc).isoformat()}
+                        if result.fail_limit_override_db is not None else None
+                    ),
+                    "checked_at_utc": self._coc_preparation_snapshot.checked_at_utc.isoformat() if self._coc_preparation_snapshot else None,
+                    "source_runs": result.source_run_numbers,
+                    "channels": [{"channel": item.record.channel, "run_id": item.source_run_id,
+                                  "run_number": item.source_run_number, "measurement_id": item.measurement_id,
+                                  "attempt": item.attempt_number} for item in result.channels],
+                },
+                fail_limit_db=result.fail_limit_db,
             )
             override_text = "; ".join(
                 "Channel %d = Run %d / Physical Port %d"
@@ -12114,9 +12275,11 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                     "COC template": str(template),
                     "COC switch model": coc_model,
                     "COC wavelength mode": coc_mode,
+                    "COC report wavelengths nm": ",".join(map(str, result.report_wavelengths_nm)),
+                    "COC failure limit dB": str(result.fail_limit_db),
                     "COC wavelength pair": "%d/%d nm"
-                    % tuple(base_run.measurements[0].opm_wavelengths_nm)
-                    if base_run.measurements
+                    % tuple(result.report_wavelengths_nm)
+                    if len(result.report_wavelengths_nm) == 2
                     else "",
                     "COC front panel channels": str(result.front_panel_channel_count),
                     "COC base run": "Run %d" % result.base_run_number,
@@ -12317,6 +12480,16 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
             return over_1310 and over_1550
         return True
 
+    def refresh_pending_table_row(self) -> None:
+        """Keep repeated provisional samples out of the full-table refresh path."""
+        if self.run_data is None:
+            return
+        if not self.reading_table_presenter.update_pending(
+            self.run_data, self.hardware_pending_channel
+        ):
+            # A channel transition can change filtered membership or add a row.
+            self.refresh_table()
+
     def refresh_table(self):
         if self.run_data is None:
             return
@@ -12353,8 +12526,6 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                     "%s %d nm IL (dB)" % (run_label, wavelengths[1]),
                 ]
             )
-        self.table.setColumnCount(len(headers))
-        self.table.setHorizontalHeaderLabels(headers)
         records = list(self.run_data.measurements)
         pending_channel = self.hardware_pending_channel
         records = [
@@ -12383,22 +12554,17 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                 )
             )
         self.displayed_records = records
-        self.table.setRowCount(len(records))
-        for row_index, record in enumerate(records):
+        rows = []
+        for record in records:
             is_pending = record.channel == self.hardware_pending_channel
-            comparison_display_values = comparison_values(
-                comparison_records,
-                record.channel,
-                wavelengths=wavelengths,
+            comparison_display_values = (
+                comparison_values(comparison_records, record.channel, wavelengths=wavelengths)
+                if self.comparison_run_data is not None else ()
             )
             if is_pending:
                 values = [str(record.channel), "-", "-", "Taking measurement"]
                 values.extend(comparison_display_values)
-                for column, value in enumerate(values):
-                    item = QTableWidgetItem(value)
-                    if column == 0:
-                        item.setTextAlignment(Qt.AlignCenter)
-                    self.table.setItem(row_index, column, item)
+                rows.append(ReadingTableRow(record.channel, tuple(values)))
                 continue
             flagged = False
             if profile is None:
@@ -12426,16 +12592,12 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
                 status,
             ]
             values.extend(comparison_display_values)
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                if column == 0:
-                    item.setTextAlignment(Qt.AlignCenter)
-                if flagged and column < 4:
-                    item.setBackground(DARK_DANGER if self.dark_mode_enabled else DANGER)
-                    if self.dark_mode_enabled:
-                        item.setForeground(DARK_DANGER_TEXT)
-                self.table.setItem(row_index, column, item)
-        self.table.resizeColumnsToContents()
+            rows.append(ReadingTableRow(record.channel, tuple(values), flagged))
+        self.reading_table_presenter.refresh(
+            self.run_data, headers, rows, pending_channel,
+            DARK_DANGER if self.dark_mode_enabled else DANGER,
+            DARK_DANGER_TEXT if self.dark_mode_enabled else None,
+        )
 
     def select_over_limit(self):
         if self.run_data is None:
@@ -12565,7 +12727,13 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
         )
         if not selected:
             return
-        self.support_logger.flush(2.0)
+        if not self.support_logger.flush(2.0):
+            QMessageBox.warning(
+                self, "Could not flush support logs",
+                "The support logs could not be flushed before export. "
+                "Check Help > Support Logs > Logging Status, then retry export.",
+            )
+            return
         try:
             try:
                 dependency_report = collect_dependency_report().as_text()
@@ -12668,6 +12836,7 @@ def main():
         database_workflow=database_workflow,
         database_settings=database_workflow.database_settings,
         database_health_probe=database_workflow.check_health,
+        database_connectivity_probe=database_workflow.check_connectivity,
         operator_session=sign_in.identity,
     )
     window.showMaximized()

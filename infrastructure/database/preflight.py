@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from contextlib import closing
 from dataclasses import dataclass
 
 from config.app_info import APP_VERSION
@@ -30,6 +31,56 @@ class DatabasePreflightResult:
     current_schema_version: int | None
     expected_schema_version: int
     elapsed_ms: int
+
+
+@dataclass(frozen=True)
+class DatabaseConnectivityResult:
+    """Connectivity evidence only; it makes no claim about schema compatibility."""
+
+    connected: bool
+    category: DatabaseErrorCategory | None = None
+    operator_message: str = "The configured database is reachable."
+    elapsed_ms: int = 0
+
+
+def check_database_connectivity(
+    factory: DatabaseConnectionFactory,
+) -> DatabaseConnectivityResult:
+    """Read the database identity with bounded, short-lived resources only."""
+
+    started = time.monotonic()
+    try:
+        with factory.connection() as connection:
+            try:
+                connection.timeout = factory.settings.command_timeout_seconds
+            except (AttributeError, TypeError):
+                pass
+            with closing(connection.cursor()) as cursor:
+                cursor.execute("SELECT DB_NAME()")
+                row = cursor.fetchone()
+                if (
+                    not row
+                    or str(row[0]).casefold() != factory.settings.database.casefold()
+                ):
+                    raise DatabaseConnectionError(
+                        DatabaseErrorCategory.CONFIGURATION,
+                        "The connection did not reach the configured Light Workbench database.",
+                    )
+    except Exception as error:
+        classified = (
+            error
+            if isinstance(error, DatabaseConnectionError)
+            else classify_database_exception(error)
+        )
+        return DatabaseConnectivityResult(
+            False,
+            classified.category,
+            classified.operator_message,
+            int((time.monotonic() - started) * 1000),
+        )
+    return DatabaseConnectivityResult(
+        True, elapsed_ms=int((time.monotonic() - started) * 1000)
+    )
 
 
 def check_database_preflight(
@@ -125,4 +176,9 @@ def _result(
     )
 
 
-__all__ = ["DatabasePreflightResult", "check_database_preflight"]
+__all__ = [
+    "DatabaseConnectivityResult",
+    "DatabasePreflightResult",
+    "check_database_connectivity",
+    "check_database_preflight",
+]
