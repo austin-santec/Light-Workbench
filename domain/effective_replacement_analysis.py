@@ -170,8 +170,15 @@ class EffectiveReplacementProjection:
         return result
 
 
-def _compatible_run(context: RunRecord, candidate: RunRecord) -> str | None:
-    if candidate.assignment_id != context.assignment_id:
+def _compatible_run(
+    context: RunRecord, candidate: RunRecord, multi_switch=None
+) -> str | None:
+    # Multi-switch units check switch identity and band per channel instead
+    # (MultiSwitchEligibility); a mixed-band run is not a different band.
+    if multi_switch is not None:
+        if candidate.run_id not in multi_switch.eligible_run_ids():
+            return "no channel measured on the current switches and bands"
+    elif candidate.assignment_id != context.assignment_id:
         return "different assignment"
     if _run_key(candidate) > _run_key(context):
         return "later than context run"
@@ -181,7 +188,7 @@ def _compatible_run(context: RunRecord, candidate: RunRecord) -> str | None:
         return "superseded"
     if candidate.wavelength_mode != context.wavelength_mode:
         return "different wavelength mode"
-    if candidate.operating_band != context.operating_band:
+    if multi_switch is None and candidate.operating_band != context.operating_band:
         return "different operating band"
     if candidate.front_panel_channel_count != context.front_panel_channel_count:
         return "different front-panel channel count"
@@ -215,14 +222,19 @@ def build_effective_replacement_projection(
     spare_event_ids: Sequence[int],
     profile,
     bottom_spare_count: int = 2,
+    multi_switch=None,
 ) -> EffectiveReplacementProjection:
-    """Build the deterministic assignment state visible from *context_run*."""
+    """Build the deterministic assignment state visible from *context_run*.
+
+    ``multi_switch`` (a ``MultiSwitchEligibility``) limits each run to the
+    channels measured on the unit's current switches and bands.
+    """
     if context_run.front_panel_channel_count is None:
         raise ValueError("Front-panel channel count is required")
     count = int(context_run.front_panel_channel_count)
     included, excluded = [], []
     for run in sorted(runs, key=_run_key):
-        reason = _compatible_run(context_run, run)
+        reason = _compatible_run(context_run, run, multi_switch)
         if reason is None:
             included.append(run)
         else:
@@ -234,6 +246,11 @@ def build_effective_replacement_projection(
     review = []
     for run in included:
         for record in measurements_by_run.get(run.run_id, ()):
+            if multi_switch is not None and not (
+                record.measurement_role == MEASUREMENT_ROLE_LOGICAL_CHANNEL
+                and multi_switch.allows(run.run_id, record)
+            ):
+                continue
             source_measurements.append(record)
             if _wavelength_pair(record) != expected_pair:
                 review.append(

@@ -201,6 +201,40 @@ observations. [TESTING_AND_RELEASE](docs/TESTING_AND_RELEASE.md) owns procedures
 
 ## Recent Implementation Records
 
+### 2026-12-21 — Multi-switch Stage 2d: per-channel eligibility and COC (committed on `multi-switch-handling`)
+
+- **Approval/status:** "commit then continue" (user, 2026-12-21), after 2c
+  (`490fc64`). **Implemented / Automated Verified (in-memory repositories,
+  offscreen window) / Manual, hardware and SQL-backend run of this path
+  pending.**
+- **Change:**
+  - [domain/multi_switch_run.py](domain/multi_switch_run.py):
+    `channel_references`, `eligible_ports`, `MultiSwitchEligibility`,
+    `build_multi_switch_eligibility` (proposal §10, D6, D10–D12).
+  - [domain/effective_replacement_analysis.py](domain/effective_replacement_analysis.py):
+    optional `multi_switch` eligibility replaces the run-level assignment and
+    band checks and filters measurements per channel.
+  - [application/database_primary_workflow.py](application/database_primary_workflow.py):
+    `multi_switch_scope` adds attested placeholder runs; the run context and
+    `build_replacement_projection` use it; `DatabaseRunContext.multi_switch_eligibility`.
+  - [application/coc_database.py](application/coc_database.py),
+    [domain/coc_preparation.py](domain/coc_preparation.py), [ilm_app.py](ilm_app.py):
+    COC snapshot limits each run to eligible channels (reference: newest run on
+    the active main selector, minus replaced switches); `CocSourceRun.per_channel_hardware`
+    skips the run-level assignment / Switch serial / Operating band checks.
+  - Docs: DATA_ARCHITECTURE, DATABASE_ARCHITECTURE, HARDWARE_ARCHITECTURE
+    (routing correction), PROJECT_LAYOUT.
+- **New fact (user, 2026-12-21):** `b0 writereg mot.gotoch` and
+  `bN writereg mems.ch` return no output. Recorded for Stage 3 (extras).
+- **Checks:** `tests.test_multi_switch_run` 18 OK; full suite 1160 OK,
+  16 skipped (opt-in SQL); SQL on `LWBTestDB_Integration` (migrations,
+  maintenance, repositories) OK. The eligibility/COC path ran on the in-memory
+  backend only.
+- **Not done / not verified:** no COC generated for a real multi-switch unit;
+  placeholder runs now appear in `assignment_run_snapshots` for multi-switch
+  contexts (status/COC option lists) — check this in the UI; multi-switch
+  extras and replacements are Stage 3; 0009 still not applied to `LWBTestDB`.
+
 ### 2026-12-21 — Multi-switch Stage 2c: run start, per-switch bands and snapshots (committed on `multi-switch-handling`)
 
 - **Approval/status:** "Commit and start 2c" (user, 2026-12-21).
@@ -238,10 +272,13 @@ observations. [TESTING_AND_RELEASE](docs/TESTING_AND_RELEASE.md) owns procedures
   SQL on `LWBTestDB_Integration` (`test_database_migrations`,
   `test_database_maintenance`, `test_database_repositories`) 36 OK. The new
   workflow path itself was exercised on the in-memory backend only.
-- **Blocking gap:** multi-board routing (D8) is not implemented, and
-  `set_physical_port` still refuses multi-board units, so a multi-switch run
-  starts and records its snapshots but stops at the first route. Needs a
-  decision and captured `mot.gotoch` / `bN writereg mems.ch` replies.
+- **Routing (corrected after commit):** regular multi-switch runs route customer
+  channels through global SCPI `CLOSe`/`CLOSe?` (unchanged `set_channel`), as
+  proposal §7 rule 3 requires; they do not need CLI routing. CLI routing (D8)
+  is for multi-board extra-port tests (Stage 3) and is not implemented. The
+  user reports `b0 writereg mot.gotoch` and `bN writereg mems.ch` return no
+  output (2026-12-21). An earlier version of this entry wrongly said runs stop
+  at the first route.
 - **Not verified:** no hardware run; the start dialogs were not exercised
   manually; 0009 is still not applied to `LWBTestDB`.
 

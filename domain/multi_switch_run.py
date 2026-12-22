@@ -245,7 +245,145 @@ def run_switch_for_port(run_switches: Sequence, physical_port: int):
     return None
 
 
+# -- per-channel eligibility (proposal section 10) ---------------------------
+
+
+@dataclass(frozen=True)
+class ChannelReference:
+    """The switch and band that a channel must have been measured under."""
+
+    assignment_id: int
+    band: str
+
+
+def channel_references(target_run_switches: Sequence, active_assignments=None) -> dict:
+    """Global channel -> ChannelReference from the reference run's snapshots.
+
+    With ``active_assignments`` a channel whose serving switch was replaced
+    after the reference run is dropped: no run measured the switch now there.
+    """
+
+    active_by_board = None
+    if active_assignments is not None:
+        active_by_board = {
+            int(item.cli_board_number): int(item.assignment_id)
+            for item in active_assignments
+            if item.switch_role == SWITCH_ROLE_CHANNEL_SERVING
+        }
+    result = {}
+    for item in target_run_switches:
+        if item.switch_role != SWITCH_ROLE_CHANNEL_SERVING or item.run_band is None:
+            continue
+        if active_by_board is not None and active_by_board.get(
+            int(item.cli_board_number)
+        ) != int(item.assignment_id):
+            continue
+        for channel in range(int(item.channel_start), int(item.channel_end) + 1):
+            result[channel] = ChannelReference(int(item.assignment_id), item.run_band)
+    return result
+
+
+def eligible_ports(
+    candidate_run,
+    candidate_run_switches: Sequence,
+    references: Mapping[int, ChannelReference],
+    main_assignment,
+    attestations: Sequence = (),
+) -> frozenset:
+    """Global channels of *candidate_run* that count for the current hardware.
+
+    * A multi-switch run counts on a channel if it shares the main selector
+      assignment and the switch serving that channel had the same assignment
+      and band.
+    * A run without switch snapshots (placeholder era) counts only on channels
+      an attestation covers, for the assignment now serving them, in that run's
+      band, and only while the main selector installed at the attestation is
+      still installed (D10, D11).
+    """
+
+    if candidate_run_switches:
+        if int(candidate_run.assignment_id) != int(main_assignment.assignment_id):
+            return frozenset()
+        ports = set()
+        for item in candidate_run_switches:
+            if item.switch_role != SWITCH_ROLE_CHANNEL_SERVING or item.run_band is None:
+                continue
+            for channel in range(int(item.channel_start), int(item.channel_end) + 1):
+                reference = references.get(channel)
+                if (
+                    reference is not None
+                    and reference.assignment_id == int(item.assignment_id)
+                    and reference.band == item.run_band
+                ):
+                    ports.add(channel)
+        return frozenset(ports)
+    ports = set()
+    band = candidate_run.operating_band
+    for attestation in attestations:
+        if int(attestation.placeholder_assignment_id) != int(candidate_run.assignment_id):
+            continue
+        if main_assignment.installed_at_utc > attestation.attested_at_utc:
+            continue  # main selector replaced since the attestation
+        for channel in range(int(attestation.channel_start), int(attestation.channel_end) + 1):
+            reference = references.get(channel)
+            if (
+                reference is not None
+                and reference.assignment_id == int(attestation.attested_assignment_id)
+                and reference.band == band
+            ):
+                ports.add(channel)
+    return frozenset(ports)
+
+
+@dataclass(frozen=True)
+class MultiSwitchEligibility:
+    """Which channels of each run count for the unit's current switches."""
+
+    references: Mapping[int, ChannelReference]
+    ports_by_run: Mapping[int, frozenset]
+
+    def allows(self, run_id, record) -> bool:
+        port = getattr(record, "physical_port", None)
+        if port is None:
+            port = getattr(record, "logical_channel", None)
+        if port is None:
+            port = getattr(record, "channel", None)
+        return port is not None and int(port) in self.ports_by_run.get(run_id, frozenset())
+
+    def eligible_run_ids(self) -> frozenset:
+        return frozenset(run_id for run_id, ports in self.ports_by_run.items() if ports)
+
+
+def build_multi_switch_eligibility(
+    target_run_switches: Sequence,
+    runs: Sequence,
+    run_switches_by_run: Mapping[int, Sequence],
+    main_assignment,
+    attestations: Sequence = (),
+    active_assignments=None,
+) -> MultiSwitchEligibility:
+    references = channel_references(target_run_switches, active_assignments)
+    return MultiSwitchEligibility(
+        references,
+        {
+            run.run_id: eligible_ports(
+                run,
+                run_switches_by_run.get(run.run_id, ()),
+                references,
+                main_assignment,
+                attestations,
+            )
+            for run in runs
+        },
+    )
+
+
 __all__ = [
+    "ChannelReference",
+    "MultiSwitchEligibility",
+    "build_multi_switch_eligibility",
+    "channel_references",
+    "eligible_ports",
     "SOURCE_CLI_READBACK",
     "SOURCE_CONFIRMED_BOOT",
     "SOURCE_MANUAL",

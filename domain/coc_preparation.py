@@ -35,6 +35,10 @@ class CocSourceRun:
     run_purpose: str | None = None
     run_id: int | None = None
     assignment_id: int | None = None
+    # Multi-switch units: measurements were already limited to channels
+    # measured on the current switches and bands, so the run-level switch
+    # serial, assignment and band checks do not apply (mixed bands allowed).
+    per_channel_hardware: bool = False
 
 
 @dataclass(frozen=True)
@@ -544,8 +548,10 @@ def _compatibility_issues(
         )
     if supplemental_run is None:
         return tuple(issues)
+    per_channel = base_run.per_channel_hardware and supplemental_run.per_channel_hardware
     if (
-        base_run.assignment_id is not None
+        not per_channel
+        and base_run.assignment_id is not None
         and supplemental_run.assignment_id is not None
         and base_run.assignment_id != supplemental_run.assignment_id
     ):
@@ -613,6 +619,8 @@ def _compatibility_issues(
         ("Operating band", "Operating band", True),
         ("Front panel channel count", "Front-panel channel count", False),
     ):
+        if per_channel and key in ("Switch serial", "Operating band"):
+            continue
         base_value = _normalized_metadata(base_run, key)
         supplemental_value = _normalized_metadata(supplemental_run, key)
         if required and (not base_value or not supplemental_value):

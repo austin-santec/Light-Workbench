@@ -24,7 +24,9 @@ from domain.multi_switch_run import (
     band_expectations,
     boards_for_channels,
     build_run_switch_specs,
+    channel_references,
     continuation_conflicts,
+    eligible_ports,
     resolve_switch_band,
     run_band_summary,
     run_switch_for_port,
@@ -42,6 +44,11 @@ NOW = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
 CURRENT_O = SwitchBandState("current_and_default", 0, 0, "192.0.2.15")
 CURRENT_C = SwitchBandState("current_and_default", 0, 1, "192.0.2.15")
 DEFAULT_ONLY_O = SwitchBandState("default_only", 0, address="192.0.2.15")
+LIMITS = {
+    "model": "OSX-150", "wavelength_mode": "SM", "profile_name": "test", "revision": 1,
+    "too_good_below_db": 0.3, "warning_enabled": True, "warning_above_db": 2.25,
+    "fail_above_db": 2.5,
+}
 
 
 def saved_setup():
@@ -337,6 +344,147 @@ class MainWindowMultiSwitchTests(unittest.TestCase):
         self.assertEqual(b2.band_evidence["source"], SOURCE_MANUAL)
         self.assertFalse(window._active_band_readback)
         self.assertEqual(window._run_band_evidence["run_band"], "Mixed")
+
+
+
+class MultiSwitchEligibilityTests(unittest.TestCase):
+    """Per-channel eligibility and COC (Stage 2d, proposal section 10)."""
+
+    def setUp(self):
+        from uuid import uuid4
+
+        from domain.database_records import AssignmentSpec, RunStartSpec
+
+        self.repositories = InMemoryRepositories()
+        self.workflow = DatabasePrimaryRunWorkflow(
+            self.repositories, lambda: SimpleNamespace(ready=True)
+        )
+        unit = self.repositories.get_or_create(
+            UnitSpec("19300", "OSX-150-1A-072-9-FA-00B-6F", 72, "OSX-150")
+        )
+        self.unit = unit
+        placeholder = self.repositories.get_or_create(SwitchSpec("4xMEMS-1xMECH", "OSX-150", 72))
+        assignment = self.repositories.install(
+            AssignmentSpec(unit.unit_id, placeholder.switch_id, NOW - timedelta(days=2), "AT",
+                           {channel: channel for channel in range(1, 73)})
+        )
+        self.placeholder_run = self.repositories.create_next(
+            RunStartSpec(assignment.assignment_id, uuid4(), NOW - timedelta(days=2), "AT",
+                         "SM", "O band", "test",
+                         limit_snapshot=LIMITS,
+                         front_panel_channel_count=72)
+        )
+        for channel in (1, 2, 20):
+            self.write(self.placeholder_run.run_id, channel, NOW - timedelta(days=2) + timedelta(minutes=channel))
+        self.repositories.finish(self.placeholder_run.run_id, "complete", NOW - timedelta(days=1))
+        setup = SwitchSetupWorkflow(self.repositories, clock=Clock())
+        setup.save(setup.load(unit.unit_id), filled_rows(captured_scan()), "AT",
+                   attestations={1: "Hardware unchanged since run 1"})
+        self.assignments = self.repositories.active_for_unit(unit.unit_id)
+        self.serials = {
+            item.assignment_id: self.repositories.get_switch(item.switch_id).switch_serial
+            for item in self.assignments
+        }
+
+    def write(self, run_id, channel, written_at, run_switches=()):
+        owner = run_switch_for_port(run_switches, channel)
+        return self.workflow.measurements.commit(self.workflow.measurements.prepare_measurement(
+            run_id=run_id, logical_channel=channel, physical_port=channel,
+            wavelength_1_nm=1310, wavelength_1_il_db=.5, wavelength_2_nm=1550,
+            wavelength_2_il_db=.6, reference_snapshot={"r": 1}, written_by="AT",
+            written_at_utc=written_at,
+            run_switch_id=owner.run_switch_id if owner else None,
+            local_port=owner.local_port_for(channel) if owner else None,
+        ))
+
+    def start(self, b1_band="O band", channels=(3, 21)):
+        bands = {1: (b1_band, SOURCE_CLI_READBACK), 2: ("C band", SOURCE_CLI_READBACK),
+                 3: ("O band", SOURCE_CLI_READBACK), 4: ("O band", SOURCE_CLI_READBACK)}
+        state = {"O band": CURRENT_O, "C band": CURRENT_C}
+        readings = readings_for({1: state[b1_band], 2: CURRENT_C, 3: CURRENT_O, 4: CURRENT_O})
+        specs = build_run_switch_specs(self.assignments, self.serials, bands, readings, "AT", NOW)
+        context = self.workflow.start_new_run(
+            unit_spec=UnitSpec("19300", "OSX-150-1A-072-9-FA-00B-6F", 72, "OSX-150"),
+            switch_spec=SwitchSpec("ignored", "OSX-150", 72),
+            installed_by="AT", initial_channel_map={c: c for c in range(1, 73)},
+            tested_by="AT", wavelength_mode="SM", operating_band=run_band_summary(specs),
+            application_version="test", measurement_hardware={},
+            limit_snapshot=LIMITS,
+            part_number_snapshot="OSX-150-1A-072-9-FA-00B-6F", front_panel_channel_count=72,
+            run_switches=specs,
+        )
+        for index, channel in enumerate(channels):
+            self.write(context.run.run_id, channel, NOW + timedelta(minutes=index),
+                       context.run_switches)
+        return self.workflow.load_run(context.run.run_id)
+
+    def test_attested_placeholder_channels_count_in_effective_analysis(self):
+        context = self.start()
+        eligibility = context.multi_switch_eligibility
+        # b1 was attested (O band, matches); b2 was not, so channel 20 is out.
+        self.assertEqual(eligibility.ports_by_run[self.placeholder_run.run_id], frozenset(range(1, 19)))
+        channels = sorted(
+            item.record.logical_channel for item in context.effective_projection.front_measurements
+        )
+        self.assertEqual(channels, [1, 2, 3, 21])
+        self.assertEqual(context.effective_projection.excluded_runs, ())
+
+    def test_band_change_on_one_switch_affects_only_its_channels(self):
+        self.start()
+        context = self.start(b1_band="C band", channels=(22,))
+        channels = sorted(
+            item.record.logical_channel for item in context.effective_projection.front_measurements
+        )
+        # b1 is now C band: the O-band b1 readings (1, 2, 3) no longer count; b2's do.
+        self.assertEqual(channels, [21, 22])
+
+    def test_replaced_main_selector_or_switch(self):
+        from dataclasses import replace
+
+        context = self.start()
+        references = context.multi_switch_eligibility.references
+        main = self.assignments[0]
+        later_main = replace(main, assignment_id=999, installed_at_utc=NOW + timedelta(days=1))
+        run = context.run
+        self.assertEqual(eligible_ports(run, context.run_switches, references, later_main), frozenset())
+        attestations = self.repositories.attestations_for_unit(self.unit.unit_id)
+        self.assertEqual(
+            eligible_ports(self.placeholder_run, (), references, later_main, attestations), frozenset()
+        )
+        # A switch replaced after the reference run drops only its channels.
+        b2 = next(item for item in self.assignments if item.cli_board_number == 2)
+        active = [replace(b2, assignment_id=998) if item is b2 else item for item in self.assignments]
+        trimmed = channel_references(context.run_switches, active)
+        self.assertNotIn(20, trimmed)
+        self.assertIn(1, trimmed)
+        self.assertIn(40, trimmed)
+
+    def test_mixed_band_coc_composes_placeholder_and_per_switch_runs(self):
+        from PyQt5.QtWidgets import QApplication
+
+        from domain.coc_preparation import prepare_coc
+        from ilm_app import MainWindow
+
+        QApplication.instance() or QApplication([])
+        context = self.start(channels=tuple(range(3, 73)))
+        snapshot = self.workflow.load_coc_snapshot(self.unit.unit_id)
+        self.assertEqual(snapshot.context_run_id, context.run.run_id)
+        window = MainWindow(database_workflow=self.workflow)
+        self.addCleanup(window.close)
+        sources = [window._database_coc_source(item) for item in snapshot.contexts]
+        self.assertTrue(all(item.per_channel_hardware for item in sources))
+        placeholder = next(item for item in sources if item.run_id == self.placeholder_run.run_id)
+        self.assertEqual(sorted(record.channel for record in placeholder.measurements), [1, 2])
+        base = next(item for item in sources if item.run_id == context.run.run_id)
+        result = prepare_coc(base, 72, source_runs=sources)
+        self.assertEqual(result.validation_issues, ())
+        self.assertEqual(result.excluded_runs, ())
+        self.assertEqual(result.missing_channels, ())
+        self.assertTrue(result.eligible)
+        self.assertEqual(
+            {item.source_run_number for item in result.channels if item.record.channel in (1, 2)},
+            {self.placeholder_run.run_number},
+        )
 
 
 if __name__ == "__main__":

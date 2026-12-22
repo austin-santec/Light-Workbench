@@ -49,6 +49,7 @@ from domain.effective_replacement_analysis import (
     build_effective_replacement_projection,
 )
 from domain.limit_profiles import LimitProfile
+from domain.multi_switch_run import build_multi_switch_eligibility
 from domain.run_sessions import RunSessionCheckpoint, RunSessionRecord
 from infrastructure.database.load_metrics import (
     DatabaseLoadMetrics,
@@ -78,6 +79,8 @@ class DatabaseRunContext:
     timing_sessions: tuple[RunSessionRecord, ...] = ()
     # Multi-switch runs: the switch snapshots (IL_RUN_SWITCHES); empty otherwise.
     run_switches: tuple = ()
+    # Multi-switch runs: which channels of each related run count (section 10).
+    multi_switch_eligibility: object | None = None
 
     @property
     def run(self) -> RunRecord:
@@ -489,6 +492,14 @@ class DatabasePrimaryRunWorkflow:
                     run.assignment_id,
                     load_metrics,
                 )
+                eligibility = None
+                reader = getattr(self.repositories, "run_switches_for_run", None)
+                run_switches = tuple(reader(run.run_id)) if reader else ()
+                if run_switches:
+                    main = self.repositories.get_assignment(run.assignment_id)
+                    runs, histories, eligibility = self.multi_switch_scope(
+                        main.unit_id, main, run_switches, runs, histories
+                    )
         with self._stage(load_metrics, "projection_calculation"):
             return self._build_replacement_projection(
                 run,
@@ -497,6 +508,7 @@ class DatabasePrimaryRunWorkflow:
                 routing,
                 profile,
                 bottom_spare_count,
+                eligibility,
             )
 
     def _load_assignment_measurements(
@@ -523,6 +535,48 @@ class DatabasePrimaryRunWorkflow:
             )
         return runs, histories
 
+    def multi_switch_scope(
+        self,
+        unit_id: int,
+        main_assignment,
+        reference_run_switches,
+        runs,
+        histories,
+        active_assignments=None,
+    ):
+        """Add attested placeholder-era runs and per-channel eligibility.
+
+        Runs under the main selector are already in *runs*; placeholder runs
+        are added only when an attestation names their assignment.
+        """
+        attestations = tuple(self.repositories.attestations_for_unit(int(unit_id)))
+        known = {item.run_id for item in runs}
+        extra = []
+        for placeholder_id in sorted({item.placeholder_assignment_id for item in attestations}):
+            extra.extend(
+                item
+                for item in self.repositories.list_for_assignment(int(placeholder_id))
+                if item.run_id not in known
+            )
+        histories = dict(histories)
+        if extra:
+            histories.update(self.repositories.history_for_runs(tuple(item.run_id for item in extra)))
+        all_runs = tuple(
+            sorted((*runs, *extra), key=lambda item: (item.run_started_at_utc, item.run_id))
+        )
+        by_run = {}
+        for item in self.repositories.run_switches_for_runs(tuple(item.run_id for item in runs)):
+            by_run.setdefault(item.run_id, []).append(item)
+        eligibility = build_multi_switch_eligibility(
+            reference_run_switches,
+            all_runs,
+            by_run,
+            main_assignment,
+            attestations,
+            active_assignments,
+        )
+        return all_runs, histories, eligibility
+
     @staticmethod
     def _build_replacement_projection(
         run: RunRecord,
@@ -531,8 +585,10 @@ class DatabasePrimaryRunWorkflow:
         routing: AssignmentRoutingSnapshot,
         profile: LimitProfile,
         bottom_spare_count: int,
+        multi_switch=None,
     ):
         return build_effective_replacement_projection(
+            multi_switch=multi_switch,
             context_run=run,
             runs=runs,
             measurements_by_run=histories,
@@ -585,6 +641,15 @@ class DatabasePrimaryRunWorkflow:
                     assignment.assignment_id,
                     load_metrics,
                 )
+                run_switches_reader = getattr(self.repositories, "run_switches_for_run", None)
+                run_switches = (
+                    tuple(run_switches_reader(run.run_id)) if run_switches_reader else ()
+                )
+                eligibility = None
+                if run_switches:
+                    runs, histories, eligibility = self.multi_switch_scope(
+                        unit.unit_id, assignment, run_switches, runs, histories
+                    )
             with self._stage(load_metrics, "measurement_snapshot"):
                 assignment_snapshots = tuple(
                     build_database_run_snapshot(
@@ -614,6 +679,7 @@ class DatabasePrimaryRunWorkflow:
                         routing,
                         profile,
                         2,
+                        eligibility,
                     )
             except (KeyError, TypeError, ValueError):
                 pass
@@ -627,8 +693,6 @@ class DatabasePrimaryRunWorkflow:
                 latest_analysis = analysis_history[0] if analysis_history else None
             with self._stage(load_metrics, "timing_sessions"):
                 timing_sessions = self.repositories.test_sessions_for_runs((run.run_id,))
-            run_switches_reader = getattr(self.repositories, "run_switches_for_run", None)
-            run_switches = tuple(run_switches_reader(run.run_id)) if run_switches_reader else ()
         context = DatabaseRunContext(
             unit=unit,
             switch=switch,
@@ -642,6 +706,7 @@ class DatabasePrimaryRunWorkflow:
             assignment_run_snapshots=assignment_snapshots,
             timing_sessions=timing_sessions,
             run_switches=run_switches,
+            multi_switch_eligibility=eligibility,
         )
         if load_metrics is not None:
             load_metrics.set_count(

@@ -5967,11 +5967,15 @@ class MainWindow(
         snapshot = snapshot or context.snapshot
         run = snapshot.run
         front_panel_count = run.front_panel_channel_count
+        eligibility = getattr(context, "multi_switch_eligibility", None)
         logical_measurements = tuple(
             record
             for record in snapshot.measurements
-            if front_panel_count is None
-            or int(record.channel) <= int(front_panel_count)
+            if (
+                front_panel_count is None
+                or int(record.channel) <= int(front_panel_count)
+            )
+            and (eligibility is None or eligibility.allows(run.run_id, record))
         )
         return CocSourceRun(
             run_number=run.run_number,
@@ -5983,6 +5987,7 @@ class MainWindow(
             run_purpose=run.run_purpose,
             run_id=run.run_id,
             assignment_id=run.assignment_id,
+            per_channel_hardware=eligibility is not None,
         )
 
     def _apply_database_run_context(self, context, *, update_setup=True):

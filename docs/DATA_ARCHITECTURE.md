@@ -54,6 +54,21 @@ the assignment. COC/composite qualification also requires matching bands.
 Changing the device band never relabels stored attempts. See HARDWARE_ARCHITECTURE
 for mismatch, restart, manual fallback and provisional-reading discard behavior.
 
+**Multi-switch units (Stage 2d).** Switch identity and band are checked per
+channel instead (`domain/multi_switch_run.py`, `MultiSwitchEligibility`). The
+reference is the context run's `IL_RUN_SWITCHES` (for COC: the newest run on
+the active main selector, dropping channels whose serving switch was replaced
+since). A run's measurement on a channel counts only if the run shares the main
+selector assignment and the switch serving that channel had the same
+assignment and band. A placeholder-era run (no switch snapshots) counts only on
+channels an attestation covers, for the assignment now serving them, in that
+run's band, while the main selector installed at the attestation is still
+installed. Board-only replacements change neither. Mixed bands never block:
+COC sources marked `per_channel_hardware` skip the run-level assignment,
+"Switch serial" and "Operating band" checks, and their measurements are
+already limited to eligible channels. Extra candidates are not used on these
+units (multi-switch extras are Stage 3).
+
 For automatic current-band readback, each new/continued/retested acquisition
 refreshes band evidence. During acquisition, the band is checked once before
 each accepted-measurement save attempt, including retries of the same UUID.

@@ -389,10 +389,19 @@ reads only MEMSx boards named by the latest `boards` scan (b0/OPTx and
 unscanned boards get a per-board error and no command) and never raises per
 board; `read_board_current_band(N)` is the save-time readback. Neither is in
 the manager's `_mark_failed` path. Board-prefixed band *writes* are not
-offered: no `writereg` reply has been captured. Multi-board routing
-(`b0 writereg mot.gotoch <output>` then `bN writereg mems.ch <local>`, user
-decision D8) is **not implemented**; `set_physical_port` still refuses
-multi-board units, so a multi-switch run stops at its first route.
+offered: no `mems.band` write reply has been captured. Regular multi-switch
+runs route customer channels with global SCPI `CLOSe <channel>` and logical
+`CLOSe?` confirmation (the same `set_channel` path as single-switch units);
+they never use CLI routing. CLI routing behind the main selector
+(`b0 writereg mot.gotoch <output>`, then `bN writereg mems.ch <local>`, user
+decision D8) is for multi-board extra-port tests only (Stage 3) and is **not
+implemented**; `set_physical_port` still refuses multi-board units. The user
+reports (2026-12-21) that **neither write returns any output**, so there is no
+completion signal for the main-selector motor move. The current router treats
+silence before the first byte as a TCP timeout (failed route); Stage 3 must
+treat silence as "sent, unverified". Still unknown: how long the selector
+motor takes, whether either position can be read back, and what a later SCPI
+`CLOSe` does to both positions.
 
 The `boards` reply format and the `Invalid register address` replies come from
 one read-only capture on 2026-12-21. Packet framing of `boards` across

@@ -378,6 +378,9 @@ snapshots; customer measurements are saved with the owning `run_switch_id`
 and `local_port`. Continue/retest requires the same active assignments and
 no per-switch band change, otherwise the operator is offered a new run; a run
 recorded before the unit's Switch Setup cannot be continued as multi-switch.
+Stage 2d: the run context, effective projection and COC snapshot add attested
+placeholder-era runs (`ASSIGNMENT_ATTESTATIONS`) and apply per-channel
+eligibility; see DATA_ARCHITECTURE. No schema change.
 
 - `UNIT_SWITCH_ASSIGNMENTS.switch_role` is `single` (existing rows, default),
   `main_selector` (board 0, no channels) or `channel_serving` (board above 0,
