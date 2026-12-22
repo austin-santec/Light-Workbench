@@ -7,6 +7,7 @@ import uuid
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 from PyQt5.QtCore import (
     QItemSelectionModel,
@@ -1243,6 +1244,9 @@ class MainWindow(
         self.hardware_controller.extra_port_issue.connect(
             self.hardware_extra_port_issue
         )
+        self.hardware_controller.switch_extras_finished.connect(
+            self._switch_extras_finished
+        )
         self.hardware_controller.progress_changed.connect(
             self.hardware_progress_changed
         )
@@ -2392,7 +2396,12 @@ class MainWindow(
         self.hardware_operating_band.addItems(["O band", "C band"])
         self.hardware_operating_band.setCurrentText("O band")
         hardware_setup_layout.addWidget(self.hardware_operating_band, 4, 3)
-        hardware_setup_layout.addWidget(self._build_switch_setup_button(), 4, 0, 1, 2)
+        switch_buttons = QWidget()
+        switch_buttons_layout = QHBoxLayout(switch_buttons)
+        switch_buttons_layout.setContentsMargins(0, 0, 0, 0)
+        switch_buttons_layout.addWidget(self._build_switch_setup_button())
+        switch_buttons_layout.addWidget(self._build_switch_extras_button())
+        hardware_setup_layout.addWidget(switch_buttons, 4, 0, 1, 2)
         self.reference_second_label = QLabel("1550 ref:")
         self.reference_1550_spin = QDoubleSpinBox()
         self.reference_1550_spin.setRange(-100.0, 100.0)
@@ -7402,6 +7411,10 @@ class MainWindow(
             expected_switch_bands=(
                 self._multi_switch_expectations if self._multi_switch_active_run else ()
             ),
+            switch_extra_targets=self._multi_switch_extra_targets_for_request(
+                preparation.extra_only
+            ),
+            existing_switch_extras=self._existing_switch_extras(),
             meter=meter,
             switch=switch,
             reference_powers=dict(
@@ -7432,8 +7445,10 @@ class MainWindow(
                 and (preparation.full_pass or preparation.extra_only)
                 else None
             ),
+            # Multi-switch units test extras only in Extra channels only mode (D3).
             offer_extra_ports=(
-                evaluate_extra_port_offer_eligibility(
+                not self._multi_switch_active_run
+                and evaluate_extra_port_offer_eligibility(
                     full_pass=preparation.full_pass,
                     extra_only=preparation.extra_only,
                     manual_channel_order=preparation.manual_channel_order,
@@ -8156,7 +8171,12 @@ class MainWindow(
         self.hardware_session.set_pending_channel(channel, physical_port)
         self.pending_reading_validation = None
         self.hardware_live_indicator.setVisible(self.live_write_mode_enabled)
-        if self.hardware_session.extra_port_active:
+        if self.hardware_session.extra_port_active and self.hardware_session.extra_switch_label:
+            instruction = "%s extra local port %d — pending" % (
+                self.hardware_session.extra_switch_label,
+                physical_port,
+            )
+        elif self.hardware_session.extra_port_active:
             instruction = (
                 "SCPI-mapped extra channel %d routed to physical port %d — pending"
                 % (channel, physical_port)
@@ -8308,6 +8328,7 @@ class MainWindow(
             highest,
             routing_method,
         )
+        self.hardware_session.extra_switch_label = (details or {}).get("switch")
         active = status == ExtraPortPhaseStatus.IN_PROGRESS.value
         self.write_hardware_button.set_title(
             "Write & Continue" if active else "Write IL"
@@ -8326,7 +8347,10 @@ class MainWindow(
         if active:
             self.change_hardware_channel_button.setEnabled(False)
             self.statusBar().showMessage(
-                "%s %d — pending"
+                "%s extra local port %d — pending"
+                % (self.hardware_session.extra_switch_label, candidate)
+                if self.hardware_session.extra_switch_label
+                else "%s %d — pending"
                 % (
                     "SCPI-mapped extra channel"
                     if routing_method is ExtraChannelRoutingMethod.SCPI_MAPPED
@@ -8785,7 +8809,8 @@ class MainWindow(
                     "No database run is active; the reading was not accepted."
                 )
             front_panel_count = self.database_run_context.run.front_panel_channel_count
-            is_extra_candidate = (
+            switch_extra = getattr(token, "run_switch_id", None) is not None
+            is_extra_candidate = switch_extra or (
                 front_panel_count is not None
                 and int(channel) > int(front_panel_count)
             )
@@ -8817,7 +8842,10 @@ class MainWindow(
                         % (channel, physical_port, expected_physical_port)
                     )
             run_switch_id = local_port = None
-            if self.database_run_context.is_multi_switch and not is_extra_candidate:
+            if switch_extra:
+                # A switch extra port: physical_port is that switch's local port.
+                run_switch_id, local_port = int(token.run_switch_id), int(physical_port)
+            elif self.database_run_context.is_multi_switch and not is_extra_candidate:
                 owner = run_switch_for_port(
                     self.database_run_context.run_switches, physical_port
                 )
@@ -8888,11 +8916,24 @@ class MainWindow(
                 self.database_pending_measurement.measurement_uuid
             )
             self._apply_database_run_context(context, update_setup=False)
-            attempt = next(
-                item
-                for item in self.run_data.measurement_attempts
-                if item.attempt_id == measurement_uuid
-            )
+            if switch_extra:
+                committed = next(
+                    item
+                    for item in context.snapshot.switch_extras
+                    if str(item.measurement_uuid) == measurement_uuid
+                )
+                attempt = SimpleNamespace(
+                    attempt_id=measurement_uuid,
+                    attempt_number=committed.attempt_number,
+                    replaces_attempt_id=None,
+                )
+                self._refresh_switch_extras_view()
+            else:
+                attempt = next(
+                    item
+                    for item in self.run_data.measurement_attempts
+                    if item.attempt_id == measurement_uuid
+                )
             self._checkpoint_database_timing()
             self._record_support(
                 SupportEventCategory.MEASUREMENT,
@@ -8965,7 +9006,8 @@ class MainWindow(
         )
         self.hardware_session.clear_pending()
         self.refresh_analysis()
-        self.scroll_to_channel(channel)
+        if getattr(token, "run_switch_id", None) is None:
+            self.scroll_to_channel(channel)
         return True
 
     def _accept_measurement_record(self, record, *, write_context="initial"):
@@ -9629,6 +9671,8 @@ class MainWindow(
             )
             return
         saved_complete = self._finish_database_run("complete")
+        if self._pending_switch_extra_results:
+            QTimer.singleShot(0, self._process_pending_switch_extras)
         self._run_terminal_status = COMPLETION_COMPLETE if saved_complete else COMPLETION_INTERRUPTED
         self._run_completion_reason = (
             "Every planned channel has an accepted reading." if saved_complete
@@ -9669,6 +9713,8 @@ class MainWindow(
 
     def hardware_stopped(self):
         self._finish_database_run("stopped")
+        if self._pending_switch_extra_results:
+            QTimer.singleShot(0, self._process_pending_switch_extras)
         self._run_terminal_status = COMPLETION_INCOMPLETE
         self._run_completion_reason = "The run was manually stopped before completion."
         self._run_completed_at_utc = utc_now()
@@ -9699,6 +9745,8 @@ class MainWindow(
 
     def hardware_failed(self, message):
         self._finish_database_run("failed")
+        if self._pending_switch_extra_results:
+            QTimer.singleShot(0, self._process_pending_switch_extras)
         self._run_terminal_status = COMPLETION_INTERRUPTED
         self._run_completion_reason = str(message or "Hardware run failed.")
         self._run_completed_at_utc = utc_now()

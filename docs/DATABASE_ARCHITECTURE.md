@@ -5,11 +5,15 @@
 Status: implemented through assignment-scoped iterative replacement analysis,
 permanent run voiding, persistent analysis history, and read-only database
 reporting. The current schema includes forward-only migrations through
-`0009_multi_switch_units.sql`. Migration 0009 adds per-switch assignments for
+`0010_per_switch_extra_attempts.sql`. Migration 0009 adds per-switch assignments for
 multi-board OSX-150 units, run switch snapshots, measurement switch identity and
 placeholder attestations; see [Multi-switch units](#multi-switch-units-migration-0009).
-It has been applied and tested only on the isolated integration database;
-applying it to `LWBTestDB` or a deployment target is a separate, approved step.
+Migration 0010 changes only indexes/constraints: extra-candidate attempt
+uniqueness becomes per switch (`run_id, run_switch_id, local_port, attempt`)
+for rows naming a run switch, which must store `physical_port = local_port`;
+rows without a switch keep the 0006 rule. Both have been applied and tested
+only on the isolated integration database; applying them to `LWBTestDB` or a
+deployment target is a separate, approved step.
 Migration 0008 adds nullable CLI firmware JSON
 on the physical switch record; applying and verifying it is a separate deployment
 step. It leaves existing rows null and fabricates no historical observations.
@@ -381,6 +385,10 @@ recorded before the unit's Switch Setup cannot be continued as multi-switch.
 Stage 2d: the run context, effective projection and COC snapshot add attested
 placeholder-era runs (`ASSIGNMENT_ATTESTATIONS`) and apply per-channel
 eligibility; see DATA_ARCHITECTURE. No schema change.
+Stage 3a: a multi-switch extra candidate names a channel-serving run switch,
+stores `physical_port = local_port` above that switch's customer count, and
+is not subject to the front-panel-count rule for unswitched extras
+(`validate_measurement_run_switch`, migration 0010).
 
 - `UNIT_SWITCH_ASSIGNMENTS.switch_role` is `single` (existing rows, default),
   `main_selector` (board 0, no channels) or `channel_serving` (board above 0,

@@ -157,6 +157,10 @@ class DatabaseRunSnapshot:
     run: RunRecord
     measurements: tuple[MeasurementRecord, ...]
     measurement_attempts: tuple[MeasurementAttempt, ...]
+    # Multi-switch extra ports (current attempt per switch and local port).
+    # Kept out of the channel-keyed projections: local port 37 of b2 is not
+    # customer channel 37 (Stage 3a, separate extras list).
+    switch_extras: tuple = ()
 
     @property
     def metadata(self) -> Mapping[str, str]:
@@ -361,6 +365,19 @@ def build_database_run_snapshot(
     history_rows: Sequence[DatabaseMeasurementRecord],
 ) -> DatabaseRunSnapshot:
     """Build current/history projections from one accepted-attempt snapshot."""
+    switch_extra_rows = tuple(
+        record
+        for record in history_rows
+        if record.measurement_role != MEASUREMENT_ROLE_LOGICAL_CHANNEL
+        and record.run_switch_id is not None
+    )
+    history_rows = tuple(record for record in history_rows if record not in switch_extra_rows)
+    current_switch_extras = {}
+    for record in switch_extra_rows:
+        identity = (int(record.run_switch_id), int(record.local_port))
+        prior = current_switch_extras.get(identity)
+        if prior is None or _measurement_recency_key(record) > _measurement_recency_key(prior):
+            current_switch_extras[identity] = record
     current_by_channel = {}
     for record in history_rows:
         identity = (
@@ -382,7 +399,12 @@ def build_database_run_snapshot(
             ),
         )
     )
-    return DatabaseRunSnapshot(run, current, _history_attempts(run, history_rows))
+    return DatabaseRunSnapshot(
+        run,
+        current,
+        _history_attempts(run, history_rows),
+        tuple(current_switch_extras[key] for key in sorted(current_switch_extras)),
+    )
 
 
 class DatabaseRunQueryService:

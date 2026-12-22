@@ -69,6 +69,8 @@ class MeasurementWorker(QObject):
     extra_port_phase_changed = pyqtSignal(str, int, object)
     extra_port_confirmation_required = pyqtSignal(int, object)
     extra_port_issue = pyqtSignal(int, str, str)
+    # Multi-switch extras test: {run_switch_id: {"board", "outcome", "highest_local_port"}}.
+    switch_extras_finished = pyqtSignal(object)
 
     def __init__(
         self,
@@ -101,8 +103,22 @@ class MeasurementWorker(QObject):
         effective_channel_map: Mapping[int, int] | None = None,
         expected_operating_band: str | None = None,
         expected_switch_bands: Sequence | None = None,
+        switch_extra_targets: Sequence | None = None,
+        existing_switch_extras: Mapping[int, Sequence[int]] | None = None,
     ):
         super().__init__()
+        # Multi-switch extras-only runs (Stage 3a): one SwitchExtraTarget per
+        # selected channel-serving switch, probed in board order through
+        # ``route_board_port``; never SCPI-mapped (decision D15).
+        self.switch_extra_targets = tuple(switch_extra_targets or ())
+        self.existing_switch_extras = {
+            int(key): {int(port) for port in value}
+            for key, value in dict(existing_switch_extras or {}).items()
+        }
+        self._active_extra_target = None
+        self.switch_extra_results = {}
+        if self.switch_extra_targets:
+            extra_channel_routing_method = ExtraChannelRoutingMethod.CLI_DIRECT
         self.power_meter = power_meter
         self.switch = switch
         self.expected_operating_band = expected_operating_band
@@ -836,6 +852,11 @@ class MeasurementWorker(QObject):
                 run_id=self.persistence_run_id,
                 logical_channel=int(channel),
                 physical_port=int(physical_port),
+                run_switch_id=(
+                    self._active_extra_target.run_switch_id
+                    if extra_port and self._active_extra_target is not None
+                    else None
+                ),
             )
             self.reading_token_ready.emit(pending_token)
             provisional_measurement = ProvisionalMeasurement(
@@ -997,11 +1018,17 @@ class MeasurementWorker(QObject):
     def _verify_run_band(self, physical_port=None):
         if self.expected_switch_bands:
             # Only the owning switch is checked, when it supports readback.
+            # A switch extra port is a local port of the switch under test.
+            target = self._active_extra_target
             expectation = next(
                 (
                     item
                     for item in self.expected_switch_bands
-                    if physical_port is not None and item.serves(physical_port)
+                    if (
+                        item.cli_board_number == target.cli_board_number
+                        if target is not None
+                        else physical_port is not None and item.serves(physical_port)
+                    )
                 ),
                 None,
             )
@@ -1211,7 +1238,13 @@ class MeasurementWorker(QObject):
     def _run_extra_only_phase(self, configured_count):
         """Run the explicitly selected extra-only mode without a second offer."""
         self._extra_phase_outcome = None
-        if self.extra_channel_routing_method is ExtraChannelRoutingMethod.SCPI_MAPPED:
+        if self.switch_extra_targets:
+            if not self._ensure_cli_ip_ready(extra_only=True):
+                if self._extra_phase_outcome == "stopped":
+                    raise InterruptedError()
+                return
+            self._run_switch_extra_targets()
+        elif self.extra_channel_routing_method is ExtraChannelRoutingMethod.SCPI_MAPPED:
             self._offer_and_run_scpi_extra_channels(
                 configured_count,
                 self.existing_extra_logical_channels,
@@ -1234,6 +1267,46 @@ class MeasurementWorker(QObject):
             raise InterruptedError()
         if self._extra_phase_outcome == "failed":
             raise RuntimeError("Extra-channel testing failed before completion.")
+
+    def _run_switch_extra_targets(self):
+        """Probe each selected switch's extra ports in board order (section 9).
+
+        Each switch starts above its customer count, skipping local ports
+        already measured in this run. "No more channels" ends that switch and
+        moves to the next; Stop or a failure ends the test.
+        """
+        self.switch_extra_results = {}
+        try:
+            for target in self.switch_extra_targets:
+                self._active_extra_target = target
+                self._highest_confirmed_extra_port = None
+                self._extra_phase_outcome = None
+                self._record(
+                    SupportEventCategory.WORKFLOW,
+                    "extra_ports.switch_started",
+                    details="%s selector output %d, customer count %d"
+                    % (target.label, target.selector_output, target.customer_count),
+                    routing_method="cli_board",
+                    status="started",
+                )
+                self._offer_and_run_cli_extra_ports(
+                    self.existing_switch_extras.get(target.run_switch_id, ()),
+                    offer_phase=False,
+                )
+                outcome = self._extra_phase_outcome or "complete"
+                self.switch_extra_results[target.run_switch_id] = {
+                    "board": target.cli_board_number,
+                    "outcome": outcome,
+                    "highest_local_port": self._highest_confirmed_extra_port,
+                    "customer_count": target.customer_count,
+                    "known_extra_count": target.known_extra_count,
+                }
+                if outcome != "complete":
+                    break
+                self._extra_phase_outcome = None
+        finally:
+            self._active_extra_target = None
+            self.switch_extras_finished.emit(dict(self.switch_extra_results))
 
     def _cli_board_layout_block(self):
         """Return (reason, message) when direct CLI routing must not run.
@@ -1475,8 +1548,12 @@ class MeasurementWorker(QObject):
         """Pause once, then probe unknown physical capacity through the CLI."""
         if offer_phase and not self._offer_extra_phase():
             return
+        if self.switch_extra_targets and self._active_extra_target is None:
+            self._run_switch_extra_targets()
+            return
 
-        count = self.front_panel_channel_count
+        target = self._active_extra_target
+        count = target.customer_count if target is not None else self.front_panel_channel_count
         existing_extra = set(existing_extra_physical_ports)
         candidate = count + 1
         while candidate in existing_extra:
@@ -1603,10 +1680,20 @@ class MeasurementWorker(QObject):
     def _run_extra_candidate(self, candidate):
         """Route and provisionally measure one candidate until the operator decides."""
         try:
-            result = self.switch.set_physical_port(
-                candidate,
-                self._extra_port_safety_limit,
-            )
+            target = self._active_extra_target
+            if target is not None:
+                target.check_local_port(candidate, self._extra_port_safety_limit)
+                result = self.switch.route_board_port(
+                    target.selector_output,
+                    target.cli_board_number,
+                    candidate,
+                    self._extra_port_safety_limit,
+                )
+            else:
+                result = self.switch.set_physical_port(
+                    candidate,
+                    self._extra_port_safety_limit,
+                )
             route_status = result.status
             network_address = result.network_address
             network_port = result.network_port
@@ -1704,6 +1791,10 @@ class MeasurementWorker(QObject):
             "routing_method": self.extra_channel_routing_method.value,
             "configured_channel_count": self._configured_channel_count,
         }
+        if self._active_extra_target is not None:
+            details["switch"] = self._active_extra_target.label
+            details["run_switch_id"] = self._active_extra_target.run_switch_id
+            details["customer_count"] = self._active_extra_target.customer_count
         self.extra_port_phase_changed.emit(status.value, int(candidate), details)
 
     def _wait_for_extra_action(self):

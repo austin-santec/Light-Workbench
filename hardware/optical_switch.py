@@ -1366,6 +1366,36 @@ class SantecOpticalSwitch:
                 time.sleep(SWITCH_SETTLING_TIME_SECONDS)
             return result
 
+    def route_board_port(
+        self,
+        selector_output: int,
+        board_number: int,
+        local_port: int,
+        maximum_local_port: int,
+    ):
+        """Route one multi-board extra port (``mot.gotoch`` then ``bN mems.ch``).
+
+        The board must be a MEMSx board in the latest ``boards`` scan; the
+        caller supplies the saved selector output and refuses customer-range
+        local ports. Only the existing settling time is applied: readings stay
+        provisional until the operator accepts them (decision D13).
+        """
+        with self._routing_lock:
+            self._require_connection()
+            if self.model != "OSX-150":
+                raise ValueError("Board routing is available only for OSX-150.")
+            network_address = self.get_ip_address()
+            self._memsx_board(network_address, board_number)
+            router = self._cli_router
+            if router is None:
+                router = SantecCliRouter(self.profile.cli_profile, trace_callback=self._trace)
+            result = router.route_board(
+                network_address, selector_output, board_number, local_port, maximum_local_port
+            )
+            if result.status.value != "failed":
+                time.sleep(SWITCH_SETTLING_TIME_SECONDS)
+            return result
+
     def get_cli_firmware(self) -> SwitchFirmwareInfo:
         """Read fw from the connected OSX-150 without altering its settings."""
         with self._routing_lock:

@@ -10,6 +10,10 @@ from domain.extra_ports import PhysicalPortRouteResult, PhysicalPortRouteStatus
 
 SANTEC_CLI_PORT = 2323
 SANTEC_CLI_COMMAND_TEMPLATE = "b0 writereg mems.ch %d"
+# Multi-board units (user decision D8): route the main selector, then the
+# board. Both writes return no output (user, 2026-12-21).
+SANTEC_SELECTOR_COMMAND_TEMPLATE = "b0 writereg mot.gotoch %d"
+SANTEC_BOARD_PORT_COMMAND_TEMPLATE = "b%d writereg mems.ch %d"
 SANTEC_CLI_LINE_TERMINATION = "\r\n"
 SANTEC_CLI_CONNECT_TIMEOUT_SECONDS = 2.0
 SANTEC_CLI_RESPONSE_TIMEOUT_SECONDS = 1.0
@@ -180,6 +184,122 @@ class SantecCliRouter:
         self._trace_result(result, started, closed_without_response)
         return result
 
+    def route_board(
+        self,
+        network_address: str,
+        selector_output: int,
+        board_number: int,
+        local_port: int,
+        maximum_local_port: int,
+    ):
+        """Route a multi-board extra port: main selector output, then board port.
+
+        Both writes return no output, so silence is "sent, unverified"; a
+        recognised error reply fails the route. No readback exists, so the
+        result is never verified: the operator accepts or rejects the reading
+        (decision D13). A later SCPI ``CLOSe`` restores normal routing (D14).
+        """
+        profile = self.profile
+        try:
+            output = int(selector_output)
+            board = int(board_number)
+            port = int(local_port)
+            ceiling = int(maximum_local_port)
+        except (TypeError, ValueError) as error:
+            raise ValueError("Selector output, board and local port must be integers.") from error
+        if output < 1:
+            raise ValueError("Selector output must be 1 or greater.")
+        if board < 1:
+            raise ValueError("b0 is the main selector; extra ports are on boards b1 and above.")
+        if port < 1 or port > ceiling:
+            raise ValueError(
+                "Local port %d is outside the permitted range 1-%d." % (port, ceiling)
+            )
+        if profile.framing != "raw":
+            raise ValueError("Unsupported Santec CLI framing: %s" % profile.framing)
+        commands = (
+            SANTEC_SELECTOR_COMMAND_TEMPLATE % output,
+            SANTEC_BOARD_PORT_COMMAND_TEMPLATE % (board, port),
+        )
+        payloads = []
+        for command in commands:
+            payload = (command + profile.line_termination).encode("ascii", "strict")
+            if len(payload) > SANTEC_CLI_MAX_COMMAND_BYTES:
+                raise ValueError("The generated Santec CLI command exceeds its bounded size.")
+            payloads.append(payload)
+        started = time.perf_counter()
+        self._trace(
+            "switch_cli_connection_attempted",
+            network_address=network_address,
+            network_port=profile.port,
+            physical_port=port,
+            command_name="b0 writereg mot.gotoch + b%d writereg mems.ch" % board,
+            details="selector output %d, b%d local port %d" % (output, board, port),
+            status="attempted",
+        )
+        replies = []
+        connection = None
+        try:
+            connection = self.socket_factory(
+                (network_address, profile.port), profile.connect_timeout_seconds
+            )
+            for payload in payloads:
+                connection.settimeout(profile.response_timeout_seconds)
+                connection.sendall(payload)
+                try:
+                    replies.append(self._read_bounded(connection).data)
+                except (TimeoutError, socket.timeout):
+                    replies.append(b"")  # documented: no output
+        except (ConnectionError, OSError) as error:
+            return self._failed(
+                port,
+                network_address,
+                "Could not communicate with TCP port %d: %s" % (profile.port, error),
+                started,
+            )
+        finally:
+            if connection is not None:
+                try:
+                    connection.close()
+                except OSError:
+                    pass
+        texts = [self._text_response(reply) for reply in replies]
+        rejected = next(
+            (
+                (command, text)
+                for command, text in zip(commands, texts)
+                if text and re.search(profile.error_pattern, text, re.IGNORECASE)
+            ),
+            None,
+        )
+        if rejected is not None:
+            status = PhysicalPortRouteStatus.FAILED
+            detail = "The switch rejected '%s': %s" % rejected
+        else:
+            status = PhysicalPortRouteStatus.UNVERIFIED
+            detail = (
+                "Routed selector output %d, then b%d local port %d. These commands "
+                "return no output; confirm the reading before writing it."
+                % (output, board, port)
+            )
+        response = b"".join(replies)
+        result = PhysicalPortRouteResult(
+            port,
+            status,
+            response=" | ".join(text for text in texts if text),
+            detail=detail,
+            network_address=network_address,
+            network_port=profile.port,
+            response_type=self._response_type(response),
+            response_hex=self._response_hex(response),
+            response_completion_reason="no_output_expected",
+            response_length=len(response),
+        )
+        self._trace_result(
+            result, started, not response, "b0 writereg mot.gotoch + b%d writereg mems.ch" % board
+        )
+        return result
+
     @dataclass(frozen=True)
     class _ResponseFrame:
         data: bytes
@@ -272,13 +392,15 @@ class SantecCliRouter:
         self._trace_result(result, started, False)
         return result
 
-    def _trace_result(self, result, started, closed_without_response):
+    def _trace_result(
+        self, result, started, closed_without_response, command_name="b0 writereg mems.ch"
+    ):
         self._trace(
             "switch_cli_route_completed",
             network_address=result.network_address,
             network_port=result.network_port,
             physical_port=result.physical_port,
-            command_name="b0 writereg mems.ch",
+            command_name=command_name,
             verification_status=result.status.value,
             response=result.response,
             response_type=result.response_type,

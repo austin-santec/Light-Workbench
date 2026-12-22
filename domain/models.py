@@ -87,6 +87,9 @@ class PendingMeasurementToken:
     logical_channel: int
     physical_port: int
     run_id: int | None = None
+    # Multi-switch extra port: the run switch under test (physical_port is
+    # then that switch's local port). None for every other reading.
+    run_switch_id: int | None = None
 
 
 @dataclass(frozen=True)

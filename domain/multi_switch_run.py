@@ -378,7 +378,67 @@ def build_multi_switch_eligibility(
     )
 
 
+# -- multi-board extra-port targets (proposal section 9) -----------------------
+
+
+@dataclass(frozen=True)
+class SwitchExtraTarget:
+    """One channel-serving switch whose extra ports an extras-only run probes."""
+
+    run_switch_id: int
+    cli_board_number: int
+    selector_output: int
+    customer_count: int
+    known_extra_count: int | None = None
+
+    @property
+    def label(self) -> str:
+        return "b%d" % self.cli_board_number
+
+    def first_local_port(self, existing_local_ports=()) -> int:
+        """First unprobed local port above the customer range."""
+        existing = {int(port) for port in existing_local_ports}
+        port = self.customer_count + 1
+        while port in existing:
+            port += 1
+        return port
+
+    def check_local_port(self, local_port: int, ceiling: int) -> None:
+        port = int(local_port)
+        if port <= self.customer_count:
+            raise ValueError(
+                "Local port %d is a customer channel of %s; only extra ports are routed."
+                % (port, self.label)
+            )
+        if port > int(ceiling):
+            raise ValueError("Local port %d exceeds the extra-port safety limit %d." % (port, ceiling))
+
+
+def switch_extra_targets(run_switches: Sequence, boards: Iterable[int] | None = None):
+    """Targets for the selected channel-serving switches of a run (all if None)."""
+
+    wanted = None if boards is None else {int(board) for board in boards}
+    result = []
+    for item in run_switches:
+        if item.switch_role != SWITCH_ROLE_CHANNEL_SERVING:
+            continue
+        if wanted is not None and int(item.cli_board_number) not in wanted:
+            continue
+        result.append(
+            SwitchExtraTarget(
+                int(item.run_switch_id),
+                int(item.cli_board_number),
+                int(item.selector_output),
+                int(item.channel_end) - int(item.channel_start) + 1,
+                item.extra_port_count,
+            )
+        )
+    return tuple(sorted(result, key=lambda target: target.cli_board_number))
+
+
 __all__ = [
+    "SwitchExtraTarget",
+    "switch_extra_targets",
     "ChannelReference",
     "MultiSwitchEligibility",
     "build_multi_switch_eligibility",

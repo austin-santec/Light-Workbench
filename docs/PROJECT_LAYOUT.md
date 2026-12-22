@@ -24,13 +24,13 @@ transport in `hardware/santec_cli_transport.py`; `hardware/santec_firmware.py`
 exposes the fixed fw query. Migration 0008 adds nullable switch-level JSON.
 Multi-board setup rules (roles, ranges, local ports, validation): `domain/switch_setup.py`;
 per-switch assignment, run-switch and attestation records: `domain/database_records.py`;
-schema: migration 0009.
+schema: migrations 0009-0010.
 Switch Setup load/compare/save: `application/switch_setup_workflow.py`; dialog:
 `ui/switch_setup_dialog.py`; main-window button and async board scan:
 `ui/switch_setup_workflow.py` (mixin).
 Multi-switch run start (per-switch band evidence, run-switch snapshots, band
 summary, save-time expectations) and per-channel eligibility for analysis and
-COC: `domain/multi_switch_run.py`; main-window
+COC, and extras-test targets: `domain/multi_switch_run.py`; main-window
 start gate and band dialog: `ui/multi_switch_run_workflow.py`.
 `domain/switch_metadata.py` models independent band/fw outcomes from a single
 operation. The optical-switch adapter shares one fresh IP within that operation;

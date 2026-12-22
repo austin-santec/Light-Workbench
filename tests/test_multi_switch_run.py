@@ -30,6 +30,7 @@ from domain.multi_switch_run import (
     resolve_switch_band,
     run_band_summary,
     run_switch_for_port,
+    switch_extra_targets,
 )
 from domain.switch_band import BandConnectionError, BandVerificationError, SwitchBandState
 from domain.switch_boards import parse_switch_boards
@@ -245,6 +246,7 @@ class WorkerSwitchBandCheckTests(unittest.TestCase):
     def worker(self, readback):
         worker = MeasurementWorker.__new__(MeasurementWorker)
         worker.expected_operating_band = None
+        worker._active_extra_target = None
         worker.expected_switch_bands = (
             SwitchBandExpectation(1, 1, 18, "O band"),
             SwitchBandExpectation(2, 19, 36, "C band"),
@@ -485,6 +487,247 @@ class MultiSwitchEligibilityTests(unittest.TestCase):
             {item.source_run_number for item in result.channels if item.record.channel in (1, 2)},
             {self.placeholder_run.run_number},
         )
+
+
+
+class BoardRoutingTests(unittest.TestCase):
+    """Stage 3a: multi-board extra-port routing and records."""
+
+    def router(self, *chunks):
+        from hardware.santec_cli import SantecCliRouter
+
+        sock = BandSocket(list(chunks))
+        return SantecCliRouter(socket_factory=MagicMock(return_value=sock)), sock
+
+    def test_selector_then_board_with_no_output_is_sent_unverified(self):
+        import socket as socket_module
+
+        from domain.extra_ports import PhysicalPortRouteStatus
+
+        router, sock = self.router(socket_module.timeout(), socket_module.timeout())
+        result = router.route_board("192.0.2.15", 2, 2, 37, 512)
+        self.assertEqual(sock.sent, [b"b0 writereg mot.gotoch 2\r\n", b"b2 writereg mems.ch 37\r\n"])
+        self.assertEqual(result.status, PhysicalPortRouteStatus.UNVERIFIED)
+        self.assertFalse(result.permits_provisional_measurement)
+        self.assertTrue(sock.closed)
+
+    def test_error_reply_fails_and_inputs_are_bounded(self):
+        import socket as socket_module
+
+        from domain.extra_ports import PhysicalPortRouteStatus
+
+        router, _sock = self.router(socket_module.timeout(), b"Error: Invalid register address\r\n")
+        self.assertEqual(
+            router.route_board("192.0.2.15", 2, 2, 37, 512).status, PhysicalPortRouteStatus.FAILED
+        )
+        for args in ((0, 2, 37, 512), (2, 0, 37, 512), (2, 2, 513, 512)):
+            with self.assertRaises(ValueError):
+                router.route_board("192.0.2.15", *args)
+
+    def test_adapter_routes_only_scanned_memsx_boards(self):
+        adapter = BoardBandAdapterTests.adapter(self)
+        adapter._cli_router.route_board.return_value = SimpleNamespace(status=SimpleNamespace(value="unverified"))
+        adapter.route_board_port(2, 2, 37, 512)
+        adapter._cli_router.route_board.assert_called_once_with("192.0.2.15", 2, 2, 37, 512)
+        with self.assertRaises(BandConnectionError):
+            adapter.route_board_port(1, 0, 1, 512)
+
+    def test_extra_targets_refuse_customer_ports(self):
+        _repositories, _unit, assignments, serials = saved_setup()
+        bands = {board: ("O band", SOURCE_CLI_READBACK) for board in (1, 2, 3, 4)}
+        readings = readings_for({board: CURRENT_O for board in (1, 2, 3, 4)})
+        specs = build_run_switch_specs(assignments, serials, bands, readings, "AT", NOW)
+        specs = tuple(replace_id(item, index) for index, item in enumerate(specs, start=1))
+        targets = switch_extra_targets(specs, boards=[2, 3])
+        self.assertEqual([item.label for item in targets], ["b2", "b3"])
+        self.assertEqual(targets[0].customer_count, 18)
+        self.assertEqual(targets[0].first_local_port({19, 20}), 21)
+        with self.assertRaises(ValueError):
+            targets[0].check_local_port(18, 512)
+        targets[0].check_local_port(19, 512)
+
+    def test_switch_extras_are_recorded_per_switch(self):
+        repositories, unit, assignments, serials = saved_setup()
+        workflow = DatabasePrimaryRunWorkflow(repositories, lambda: SimpleNamespace(ready=True))
+        bands = {board: ("O band", SOURCE_CLI_READBACK) for board in (1, 2, 3, 4)}
+        readings = readings_for({board: CURRENT_O for board in (1, 2, 3, 4)})
+        specs = build_run_switch_specs(assignments, serials, bands, readings, "AT", NOW)
+        context = workflow.start_new_run(
+            unit_spec=UnitSpec("19300", "OSX-150-1A-072-9-FA-00B-6F", 72, "OSX-150"),
+            switch_spec=SwitchSpec("ignored", "OSX-150", 72), installed_by="AT",
+            initial_channel_map={c: c for c in range(1, 73)}, tested_by="AT",
+            wavelength_mode="SM", operating_band="O band", application_version="test",
+            measurement_hardware={}, limit_snapshot=LIMITS,
+            part_number_snapshot="OSX-150-1A-072-9-FA-00B-6F", front_panel_channel_count=72,
+            run_switches=specs,
+        )
+        from domain.database_records import MEASUREMENT_ROLE_EXTRA_CANDIDATE
+
+        def extra(board, local):
+            owner = next(item for item in context.run_switches if item.cli_board_number == board)
+            return workflow.measurements.commit(workflow.measurements.prepare_measurement(
+                run_id=context.run.run_id, logical_channel=None, physical_port=local,
+                measurement_role=MEASUREMENT_ROLE_EXTRA_CANDIDATE,
+                wavelength_1_nm=1310, wavelength_1_il_db=.5, wavelength_2_nm=1550,
+                wavelength_2_il_db=.6, reference_snapshot={"r": 1}, written_by="AT",
+                run_switch_id=owner.run_switch_id, local_port=local,
+            ))
+
+        self.assertEqual(extra(2, 19).attempt_number, 1)
+        self.assertEqual(extra(3, 19).attempt_number, 1)  # same local port, other switch
+        self.assertEqual(extra(2, 19).attempt_number, 2)
+        with self.assertRaises(ValueError):
+            extra(2, 18)  # customer channel of b2
+
+
+
+class SwitchExtrasWorkerTests(unittest.TestCase):
+    def test_extras_only_probes_each_switch_through_board_routing(self):
+        from domain.extra_ports import (
+            ExtraChannelRoutingMethod,
+            PhysicalPortRouteResult,
+            PhysicalPortRouteStatus,
+        )
+        from domain.multi_switch_run import SwitchExtraTarget
+        from tests.test_measurement_worker import ExtraPortSwitch, FakePowerMeter
+
+        class BoardSwitch(ExtraPortSwitch):
+            def __init__(self):
+                super().__init__()
+                self.board_routes = []
+
+            def configured_channel_count(self):
+                return 72
+
+            def route_board_port(self, output, board, local, ceiling):
+                self.board_routes.append((output, board, local, ceiling))
+                return PhysicalPortRouteResult(
+                    local, PhysicalPortRouteStatus.UNVERIFIED, network_address="192.0.2.15"
+                )
+
+        switch = BoardSwitch()
+        worker = MeasurementWorker(
+            FakePowerMeter(),
+            switch,
+            [],
+            {1310: 0.72, 1550: 0.28},
+            front_panel_channel_count=72,
+            extra_only=True,
+            extra_channel_routing_method=ExtraChannelRoutingMethod.SCPI_MAPPED,
+            extra_port_safety_limit=512,
+            switch_extra_targets=(
+                SwitchExtraTarget(12, 2, 2, 18, 3),
+                SwitchExtraTarget(13, 3, 3, 18, None),
+            ),
+            existing_switch_extras={12: [19]},
+        )
+        tokens, finished, failures, phases = [], [], [], []
+        worker.failed.connect(failures.append)
+        worker.reading_token_ready.connect(tokens.append)
+        worker.switch_extras_finished.connect(finished.append)
+        worker.extra_port_phase_changed.connect(lambda status, candidate, details: phases.append(details))
+        worker.operator_required.connect(lambda *_args: worker.continue_current())
+        worker.reading_ready.connect(lambda *_args: worker.write_current())
+
+        def confirm(candidate, _result):
+            same_board = [item for item in switch.board_routes if item[1] == switch.board_routes[-1][1]]
+            worker.extra_port_action("no_more" if len(same_board) > 1 else "proceed_unverified")
+
+        worker.extra_port_confirmation_required.connect(confirm)
+        worker.run()
+
+        self.assertEqual(failures, [])
+        # b2 skips its recorded local port 19; b3 starts at 19. Selector output first.
+        self.assertEqual(
+            switch.board_routes,
+            [(2, 2, 20, 512), (2, 2, 21, 512), (3, 3, 19, 512), (3, 3, 20, 512)],
+        )
+        self.assertEqual(switch.physical_routes, [])  # never the single-board route
+        self.assertEqual([(t.run_switch_id, t.physical_port) for t in tokens], [(12, 20), (13, 19)])
+        self.assertEqual(
+            finished[-1],
+            {
+                12: {"board": 2, "outcome": "complete", "highest_local_port": 20,
+                     "customer_count": 18, "known_extra_count": 3},
+                13: {"board": 3, "outcome": "complete", "highest_local_port": 19,
+                     "customer_count": 18, "known_extra_count": None},
+            },
+        )
+        self.assertIn("b2", {item.get("switch") for item in phases})
+
+
+class SwitchExtrasSnapshotTests(unittest.TestCase):
+    def test_switch_extras_are_kept_out_of_channel_projections(self):
+        from application.database_run_read_model import build_database_run_snapshot
+
+        repositories, unit, assignments, serials = saved_setup()
+        workflow = DatabasePrimaryRunWorkflow(repositories, lambda: SimpleNamespace(ready=True))
+        bands = {board: ("O band", SOURCE_CLI_READBACK) for board in (1, 2, 3, 4)}
+        readings = readings_for({board: CURRENT_O for board in (1, 2, 3, 4)})
+        specs = build_run_switch_specs(assignments, serials, bands, readings, "AT", NOW)
+        context = workflow.start_new_run(
+            unit_spec=UnitSpec("19300", "OSX-150-1A-072-9-FA-00B-6F", 72, "OSX-150"),
+            switch_spec=SwitchSpec("ignored", "OSX-150", 72), installed_by="AT",
+            initial_channel_map={c: c for c in range(1, 73)}, tested_by="AT",
+            wavelength_mode="SM", operating_band="O band", application_version="test",
+            measurement_hardware={}, limit_snapshot=LIMITS,
+            part_number_snapshot="OSX-150-1A-072-9-FA-00B-6F", front_panel_channel_count=72,
+            run_switches=specs,
+        )
+        from domain.database_records import MEASUREMENT_ROLE_EXTRA_CANDIDATE
+
+        b2 = next(item for item in context.run_switches if item.cli_board_number == 2)
+        b1 = next(item for item in context.run_switches if item.cli_board_number == 1)
+        commit = workflow.measurements.commit
+        prepare = workflow.measurements.prepare_measurement
+        common = dict(wavelength_1_nm=1310, wavelength_1_il_db=.5, wavelength_2_nm=1550,
+                      wavelength_2_il_db=.6, reference_snapshot={"r": 1}, written_by="AT")
+        commit(prepare(run_id=context.run.run_id, logical_channel=19, physical_port=19,
+                       run_switch_id=b2.run_switch_id, local_port=1, **common))
+        commit(prepare(run_id=context.run.run_id, logical_channel=None, physical_port=19,
+                       measurement_role=MEASUREMENT_ROLE_EXTRA_CANDIDATE,
+                       run_switch_id=b2.run_switch_id, local_port=19, **common))
+        commit(prepare(run_id=context.run.run_id, logical_channel=None, physical_port=19,
+                       measurement_role=MEASUREMENT_ROLE_EXTRA_CANDIDATE,
+                       run_switch_id=b1.run_switch_id, local_port=19, **common))
+        loaded = workflow.load_run(context.run.run_id)
+        self.assertEqual([item.channel for item in loaded.snapshot.measurements], [19])
+        self.assertEqual(
+            sorted((item.run_switch_id, item.local_port) for item in loaded.snapshot.switch_extras),
+            sorted([(b1.run_switch_id, 19), (b2.run_switch_id, 19)]),
+        )
+        self.assertEqual(len(loaded.snapshot.measurement_attempts), 1)
+
+        from PyQt5.QtWidgets import QApplication
+
+        from ui.multi_switch_run_workflow import SwitchExtrasDialog
+
+        QApplication.instance() or QApplication([])
+        dialog = SwitchExtrasDialog(loaded, (1310, 1550))
+        self.assertEqual(dialog.table.rowCount(), 2)
+        self.assertTrue(dialog.table.item(0, 0).text().startswith("b1"))
+
+    def test_extra_count_is_recorded_as_audited_correction(self):
+        from ilm_app import MainWindow
+        from PyQt5.QtWidgets import QApplication
+
+        QApplication.instance() or QApplication([])
+        repositories, unit, assignments, _serials = saved_setup()
+        workflow = DatabasePrimaryRunWorkflow(repositories, lambda: SimpleNamespace(ready=True))
+        window = MainWindow(database_workflow=workflow)
+        self.addCleanup(window.close)
+        window._record_switch_extra_counts(unit.unit_id, {2: 5})
+        b2 = next(item for item in repositories.active_for_unit(unit.unit_id) if item.cli_board_number == 2)
+        self.assertEqual(b2.extra_port_count, 5)
+        b2_before = next(item for item in assignments if item.cli_board_number == 2)
+        self.assertEqual(b2.assignment_id, b2_before.assignment_id)  # corrected in place
+
+
+def replace_id(item, run_switch_id):
+    from domain.database_records import RunSwitchRecord
+
+    fields = {name: getattr(item, name) for name in item.__dataclass_fields__}
+    return RunSwitchRecord(run_switch_id=run_switch_id, run_id=1, **fields)
 
 
 if __name__ == "__main__":

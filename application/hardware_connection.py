@@ -1242,6 +1242,11 @@ class ManagedOpticalSwitch(_ManagedDevice):
     def read_board_current_band(self, board_number: int) -> int:
         return self._invoke("read_board_current_band", board_number)
 
+    def route_board_port(self, selector_output, board_number, local_port, maximum_local_port):
+        return self._invoke(
+            "route_board_port", selector_output, board_number, local_port, maximum_local_port
+        )
+
     def set_trace_metadata(self, **metadata):
         if not self._acquired:
             # Switch proxies normally receive metadata before acquiring their

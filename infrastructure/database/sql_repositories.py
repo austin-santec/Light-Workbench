@@ -1211,7 +1211,8 @@ class SqlRepositories(SqlRunSessions):
             if spec.measurement_role == MEASUREMENT_ROLE_LOGICAL_CHANNEL:
                 if int(spec.logical_channel) > boundary:
                     raise ValueError("Logical channel exceeds the front-panel channel count")
-            elif int(spec.physical_port) <= boundary:
+            elif spec.run_switch_id is None and int(spec.physical_port) <= boundary:
+                # A switch extra is a local port of its switch (checked below).
                 raise ValueError("Extra-candidate physical port must exceed the front-panel channel count")
         run_switches = self._run_switches(cursor, (int(spec.run_id),))
         validate_measurement_run_switch(spec, run_switches)

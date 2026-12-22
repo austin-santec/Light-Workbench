@@ -8,6 +8,7 @@ lets the operator select a band for switches whose band could not be read.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from uuid import uuid4
 
 from PyQt5.QtCore import QTimer
@@ -17,8 +18,12 @@ from PyQt5.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QGridLayout,
+    QHeaderView,
     QLabel,
     QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
 )
 
@@ -31,7 +36,9 @@ from domain.multi_switch_run import (
     continuation_conflicts,
     resolve_switch_band,
     run_band_summary,
+    switch_extra_targets,
 )
+from domain.support_events import SupportEventCategory
 from domain.switch_band import BandVerificationError
 
 
@@ -140,6 +147,97 @@ class MultiSwitchBandDialog(QDialog):
         return result
 
 
+class SwitchExtraSelectionDialog(QDialog):
+    """Pick the channel-serving switches whose extra ports to probe (section 9)."""
+
+    def __init__(self, setup: MultiSwitchSetup, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Extra channels: choose switches")
+        layout = QVBoxLayout(self)
+        intro = QLabel(
+            "Each selected switch is routed with its selector output, then probed from "
+            "the first local port above its customer channels. Readings are provisional "
+            "until you write them; choose No More Physical Ports to move to the next switch."
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        self._boxes = {}
+        for item in setup.assignments:
+            if item.switch_role != SWITCH_ROLE_CHANNEL_SERVING:
+                continue
+            known = (
+                "%d recorded" % item.extra_port_count
+                if item.extra_port_count is not None
+                else "not recorded"
+            )
+            box = QCheckBox(
+                "b%d · %s · channels %d-%d · selector output %d · extra channels %s"
+                % (
+                    item.cli_board_number,
+                    setup.serial(item),
+                    item.channel_start,
+                    item.channel_end,
+                    item.selector_output,
+                    known,
+                )
+            )
+            self._boxes[int(item.cli_board_number)] = box
+            layout.addWidget(box)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self._accept_if_selected)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _accept_if_selected(self):
+        if not self.boards():
+            QMessageBox.information(self, self.windowTitle(), "Select at least one switch.")
+            return
+        self.accept()
+
+    def boards(self) -> tuple:
+        return tuple(sorted(board for board, box in self._boxes.items() if box.isChecked()))
+
+
+class SwitchExtrasDialog(QDialog):
+    """Read-only list of a multi-switch run's extra-port readings, per switch."""
+
+    def __init__(self, context, wavelengths, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Switch extras - Run %d" % context.run.run_number)
+        self.setMinimumWidth(560)
+        layout = QVBoxLayout(self)
+        boards = {item.run_switch_id: item for item in context.run_switches}
+        rows = sorted(
+            context.snapshot.switch_extras,
+            key=lambda item: (boards[item.run_switch_id].cli_board_number, item.local_port),
+        )
+        if not rows:
+            layout.addWidget(QLabel("No extra-port readings are recorded for this run."))
+        self.table = QTableWidget(len(rows), 5)
+        self.table.setHorizontalHeaderLabels(
+            ["Switch", "Local port", "%d nm (dB)" % wavelengths[0],
+             "%d nm (dB)" % wavelengths[1], "Attempt"]
+        )
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        for row, item in enumerate(rows):
+            switch = boards[item.run_switch_id]
+            values = (
+                "b%d · %s" % (switch.cli_board_number, switch.switch_serial),
+                str(item.local_port),
+                "%.2f" % float(item.wavelength_1_il_db),
+                "%.2f" % float(item.wavelength_2_il_db),
+                str(item.attempt_number),
+            )
+            for column, value in enumerate(values):
+                self.table.setItem(row, column, QTableWidgetItem(value))
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        layout.addWidget(self.table)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+
 class MultiSwitchRunWorkflowMixin:
     def _init_multi_switch_run_workflow(self):
         self._multi_switch_confirmed_key = None
@@ -151,6 +249,8 @@ class MultiSwitchRunWorkflowMixin:
         self._multi_switch_expectations = ()
         self._multi_switch_active_run = False
         self._multi_switch_prepared_new_run = None
+        self._multi_switch_extra_boards = ()
+        self._pending_switch_extra_results = None
         self.hardware_connection_manager.switch_board_bands_finished.connect(
             self._switch_board_bands_finished
         )
@@ -225,8 +325,17 @@ class MultiSwitchRunWorkflowMixin:
                 self._cancel_hardware_start_intent()
                 return False
             self._multi_switch_confirmed_key = key
-        planned = None if retest else channels
-        boards = boards_for_channels(setup.assignments, planned)
+        self._multi_switch_extra_boards = ()
+        if self._is_extra_only_channel_mode():
+            selection = SwitchExtraSelectionDialog(setup, self)
+            if selection.exec_() != QDialog.Accepted:
+                self._cancel_hardware_start_intent()
+                return False
+            self._multi_switch_extra_boards = selection.boards()
+            boards = list(self._multi_switch_extra_boards)
+        else:
+            planned = None if retest else channels
+            boards = boards_for_channels(setup.assignments, planned)
         self._multi_switch_pending_start = (channels, retest, tuple(boards))
         operation_id = uuid4().hex
         self._multi_switch_band_op = operation_id
@@ -338,6 +447,125 @@ class MultiSwitchRunWorkflowMixin:
         if summary in ("O band", "C band"):
             self.hardware_operating_band.setCurrentText(summary)
         self._multi_switch_active_run = True
+
+    # -- extras test (Stage 3a) ------------------------------------------------
+
+    def _build_switch_extras_button(self) -> QPushButton:
+        button = QPushButton("Switch Extras...")
+        button.setToolTip(
+            "Show the extra-port readings of the loaded multi-switch run, per switch."
+        )
+        button.clicked.connect(self.show_switch_extras)
+        self.switch_extras_button = button
+        return button
+
+    def show_switch_extras(self):
+        context = self.database_run_context
+        if context is None or not getattr(context, "is_multi_switch", False):
+            QMessageBox.information(
+                self, "Switch extras", "Load or start a multi-switch run first."
+            )
+            return
+        SwitchExtrasDialog(
+            context, self.measurement_configuration.opm_wavelengths_nm, self
+        ).exec_()
+
+    def _refresh_switch_extras_view(self):
+        context = self.database_run_context
+        count = len(context.snapshot.switch_extras) if context is not None else 0
+        self.switch_extras_button.setText(
+            "Switch Extras (%d)..." % count if count else "Switch Extras..."
+        )
+
+    def _multi_switch_extra_targets_for_request(self, extra_only) -> tuple:
+        if not (self._multi_switch_active_run and extra_only and self._multi_switch_extra_boards):
+            return ()
+        return switch_extra_targets(
+            self.database_run_context.run_switches, self._multi_switch_extra_boards
+        )
+
+    def _existing_switch_extras(self) -> dict:
+        context = self.database_run_context
+        if not self._multi_switch_active_run or context is None:
+            return {}
+        result = {}
+        for item in context.snapshot.switch_extras:
+            result.setdefault(int(item.run_switch_id), []).append(int(item.local_port))
+        return result
+
+    def _switch_extras_finished(self, results):
+        """Keep the per-switch outcome until the run has been finished.
+
+        Switch Setup changes are refused while a run is in progress, so the
+        count is offered after the completed/stopped/failed handler ends it.
+        """
+        self._pending_switch_extra_results = dict(results or {})
+
+    def _process_pending_switch_extras(self):
+        """Offer to record each fully probed switch's extra count (D9)."""
+        results = getattr(self, "_pending_switch_extra_results", None)
+        self._pending_switch_extra_results = None
+        context = self.database_run_context
+        if not results or context is None:
+            return
+        self._refresh_switch_extras_view()
+        lines, updates = [], {}
+        for run_switch_id, result in sorted(results.items(), key=lambda kv: kv[1]["board"]):
+            highest = result.get("highest_local_port")
+            found = 0 if highest is None else int(highest) - int(result["customer_count"])
+            known = result.get("known_extra_count")
+            if result.get("outcome") != "complete":
+                lines.append("b%d: stopped before the end; count not changed." % result["board"])
+                continue
+            lines.append(
+                "b%d: %d extra port(s) found (recorded: %s)."
+                % (result["board"], found, "none" if known is None else known)
+            )
+            if known != found:
+                updates[int(result["board"])] = found
+        if not updates:
+            QMessageBox.information(self, "Extra channels", "\n".join(lines))
+            return
+        answer = QMessageBox.question(
+            self,
+            "Extra channels",
+            "\n".join(lines)
+            + "\n\nUpdate the recorded Extra channels value for %s?"
+            % ", ".join("b%d" % board for board in sorted(updates)),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            self._record_switch_extra_counts(context.unit.unit_id, updates)
+        except Exception as error:
+            QMessageBox.warning(self, "Extra channels", "The count was not saved: %s" % error)
+
+    def _record_switch_extra_counts(self, unit_id, updates):
+        """Correct ``extra_port_count`` in place with a reason (D7, D9)."""
+        from application.switch_setup_workflow import SwitchSetupWorkflow
+
+        workflow = SwitchSetupWorkflow(self.database_workflow.repositories)
+        state = workflow.load(unit_id)
+        entries = [
+            replace(entry, extra_port_count=updates[entry.cli_board_number])
+            if entry.cli_board_number in updates
+            else entry
+            for entry in state.entries
+        ]
+        workflow.save(
+            state,
+            entries,
+            self._operator_initials() or "operator",
+            reason="Extra channels found by extras test",
+        )
+        self._record_support(
+            SupportEventCategory.WORKFLOW,
+            "switch_setup.extra_counts_recorded",
+            details=", ".join("b%d=%d" % item for item in sorted(updates.items())),
+            status="success",
+        )
 
     def _multi_switch_operating_band(self) -> str:
         return run_band_summary(self._multi_switch_run_switches)

@@ -201,6 +201,43 @@ observations. [TESTING_AND_RELEASE](docs/TESTING_AND_RELEASE.md) owns procedures
 
 ## Recent Implementation Records
 
+### 2026-12-21 — Multi-switch Stage 3a: extras test on multi-board units, migration 0010 (committed on `multi-switch-handling`)
+
+- **Approval/status:** "Commit and start Stage 3" (user, 2026-12-21). User
+  decisions D13–D16 recorded in HARDWARE_ARCHITECTURE; display decision
+  "Separate extras list" (user, 2026-12-21). **Implemented / Automated Verified
+  (fakes, memory and isolated SQL, offscreen widgets) / Hardware and manual
+  verification pending.**
+- **Change:**
+  - [hardware/santec_cli.py](hardware/santec_cli.py) `route_board`,
+    [hardware/optical_switch.py](hardware/optical_switch.py) `route_board_port`,
+    manager proxy: `b0 writereg mot.gotoch <output>` then `bN writereg mems.ch <local>`.
+  - [domain/database_records.py](domain/database_records.py): multi-switch
+    extra candidates allowed (channel-serving switch, `physical_port = local_port`,
+    above the customer count); both repositories skip the front-panel rule for them.
+  - [infrastructure/database/sql_migrations/0010_per_switch_extra_attempts.sql](infrastructure/database/sql_migrations/0010_per_switch_extra_attempts.sql):
+    index/constraint only.
+  - [domain/multi_switch_run.py](domain/multi_switch_run.py): `SwitchExtraTarget`,
+    `switch_extra_targets`.
+  - [application/measurement_worker.py](application/measurement_worker.py):
+    `switch_extra_targets` / `existing_switch_extras`, per-switch loop,
+    `switch_extras_finished`, token `run_switch_id`, band check on the switch
+    under test; plumbed through `run_controller.py` / `run_start.py`.
+  - [application/database_run_read_model.py](application/database_run_read_model.py):
+    `DatabaseRunSnapshot.switch_extras`, kept out of channel projections.
+  - [ui/multi_switch_run_workflow.py](ui/multi_switch_run_workflow.py),
+    [ilm_app.py](ilm_app.py): switch selection in Extra channels only mode,
+    commit of switch extras, "Switch Extras..." list, post-run Extra channels
+    correction; regular multi-switch runs never offer extras.
+- **Checks:** `tests.test_multi_switch_run` 26 OK; full suite 1168 OK, 16
+  skipped; `LWBTestDB_Integration` reset and migrated to 0010, SQL tests OK;
+  `tools.verify_database_backup` passed (10 migrations, 13 tables, 5 views,
+  DBCC clean).
+- **Not done (3b):** extra-port replacements and spares per switch; analysis
+  and COC do not use multi-switch extras. The new dialogs were not rendered or
+  exercised manually.
+- **Not verified:** no route sent to hardware; 0009/0010 not applied to `LWBTestDB`.
+
 ### 2026-12-21 — Multi-switch Stage 2d: per-channel eligibility and COC (committed on `multi-switch-handling`)
 
 - **Approval/status:** "commit then continue" (user, 2026-12-21), after 2c

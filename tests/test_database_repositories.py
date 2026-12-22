@@ -675,12 +675,45 @@ class MultiSwitchContractMixin:
                     physical_port=73,
                     measurement_role=MEASUREMENT_ROLE_EXTRA_CANDIDATE,
                 ),
-                "Extra-port",
+                "physical port",
+            ),
+            (
+                _write_spec(
+                    run.run_id,
+                    None,
+                    b2_snapshot.run_switch_id,
+                    36,
+                    physical_port=36,
+                    measurement_role=MEASUREMENT_ROLE_EXTRA_CANDIDATE,
+                ),
+                "customer channel",
             ),
         ):
             with self.subTest(message=message):
                 with self.assertRaisesRegex(ValueError, message):
                     repository.append_next(bad)
+
+        # Stage 3a: extras are per switch; equal local ports never collide.
+        def switch_extra(snapshot, local):
+            return repository.append_next(
+                _write_spec(
+                    run.run_id, None, snapshot.run_switch_id, local,
+                    physical_port=local, measurement_role=MEASUREMENT_ROLE_EXTRA_CANDIDATE,
+                )
+            )
+
+        self.assertEqual(switch_extra(b2_snapshot, 37).attempt_number, 1)
+        self.assertEqual(switch_extra(run_switches[1], 37).attempt_number, 1)
+        self.assertEqual(switch_extra(b2_snapshot, 37).attempt_number, 2)
+        current_extras = [
+            (item.run_switch_id, item.local_port, item.attempt_number)
+            for item in repository.current_for_run(run.run_id)
+            if item.measurement_role == MEASUREMENT_ROLE_EXTRA_CANDIDATE
+        ]
+        self.assertEqual(
+            sorted(current_extras),
+            sorted([(b2_snapshot.run_switch_id, 37, 2), (run_switches[1].run_switch_id, 37, 1)]),
+        )
 
         with self.assertRaisesRegex(ValueError, "in-progress"):
             repository.apply_switch_setup(

@@ -394,14 +394,35 @@ runs route customer channels with global SCPI `CLOSe <channel>` and logical
 `CLOSe?` confirmation (the same `set_channel` path as single-switch units);
 they never use CLI routing. CLI routing behind the main selector
 (`b0 writereg mot.gotoch <output>`, then `bN writereg mems.ch <local>`, user
-decision D8) is for multi-board extra-port tests only (Stage 3) and is **not
-implemented**; `set_physical_port` still refuses multi-board units. The user
-reports (2026-12-21) that **neither write returns any output**, so there is no
-completion signal for the main-selector motor move. The current router treats
-silence before the first byte as a TCP timeout (failed route); Stage 3 must
-treat silence as "sent, unverified". Still unknown: how long the selector
-motor takes, whether either position can be read back, and what a later SCPI
-`CLOSe` does to both positions.
+decision D8) is for multi-board extra-port tests only. `set_physical_port`
+still refuses multi-board units; the Stage 3a primitive is
+`SantecOpticalSwitch.route_board_port(selector_output, board, local_port,
+ceiling)` -> `SantecCliRouter.route_board`, which sends both writes on one
+connection, only to a MEMSx board in the latest scan, board >= 1, local port
+within the 512 hard stop (the caller refuses customer-range local ports). The
+user reports (2026-12-21) that **neither write returns any output**: silence is
+"sent, unverified", a recognised error reply fails the route, and the result is
+never verified. User decisions (2026-12-21): **D13** no fixed motor wait, only
+the existing 0.25 s settle; readings stay provisional until the operator
+accepts them. **D14** a later SCPI `CLOSe <channel>` restores both the selector
+and the board, so regular runs need no restore step. **D15** multi-board extras
+are CLI only (the SCPI-mapped method is refused on these units). **D16** a
+replacement on a multi-board unit is remapped outside Light Workbench, as on
+single-board units; the app only records it. Readback of either position is
+not known to exist.
+
+**Multi-board extras test (Stage 3a).** Only in Extra channels only mode (D3):
+the operator picks channel-serving switches; their bands are read and
+confirmed as for any multi-switch start. The worker
+(`switch_extra_targets`) probes each switch in board order from its first
+local port above the customer count, skipping local ports already measured in
+the run, routing every candidate with `route_board_port`. Each route is
+unverified, so the operator confirms it, then writes the provisional reading
+or chooses No More Physical Ports (next switch) or Stop. The save-time band
+check uses the switch under test. Regular multi-switch runs never offer
+extras. After the run is finished, each fully probed switch's count is
+offered as an in-place, reasoned correction of its Extra channels value
+(D7, D9).
 
 The `boards` reply format and the `Invalid register address` replies come from
 one read-only capture on 2026-12-21. Packet framing of `boards` across

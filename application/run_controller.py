@@ -53,6 +53,8 @@ class HardwareRunRequest:
     effective_channel_map: Mapping[int, int] | None = None
     expected_operating_band: str | None = None
     expected_switch_bands: Sequence | None = None
+    switch_extra_targets: Sequence | None = None
+    existing_switch_extras: Mapping[int, Sequence[int]] | None = None
 
 
 class HardwareRunController(QObject):
@@ -79,6 +81,7 @@ class HardwareRunController(QObject):
     extra_port_phase_changed = pyqtSignal(str, int, object)
     extra_port_confirmation_required = pyqtSignal(int, object)
     extra_port_issue = pyqtSignal(int, str, str)
+    switch_extras_finished = pyqtSignal(object)
 
     # These signals are connected to worker slots after the worker enters its
     # thread. Qt queues UI commands safely into the worker thread.
@@ -157,6 +160,8 @@ class HardwareRunController(QObject):
                 effective_channel_map=request.effective_channel_map,
                 expected_operating_band=request.expected_operating_band,
                 expected_switch_bands=request.expected_switch_bands,
+                switch_extra_targets=request.switch_extra_targets,
+                existing_switch_extras=request.existing_switch_extras,
             )
             thread = QThread(self)
             worker.moveToThread(thread)
@@ -214,6 +219,7 @@ class HardwareRunController(QObject):
             self.extra_port_confirmation_required
         )
         worker.extra_port_issue.connect(self.extra_port_issue)
+        worker.switch_extras_finished.connect(self.switch_extras_finished)
         worker.completed.connect(self._worker_completed)
         worker.stopped.connect(self._worker_stopped)
         worker.failed.connect(self._worker_failed)

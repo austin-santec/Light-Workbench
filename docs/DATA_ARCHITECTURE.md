@@ -66,8 +66,15 @@ run's band, while the main selector installed at the attestation is still
 installed. Board-only replacements change neither. Mixed bands never block:
 COC sources marked `per_channel_hardware` skip the run-level assignment,
 "Switch serial" and "Operating band" checks, and their measurements are
-already limited to eligible channels. Extra candidates are not used on these
-units (multi-switch extras are Stage 3).
+already limited to eligible channels. Extra candidates are not yet used by
+analysis or COC on these units (replacements and spares are Stage 3b).
+
+Multi-switch extra readings (Stage 3a) are `extra_candidate` rows naming their
+run switch with `physical_port = local_port`. `DatabaseRunSnapshot` keeps them
+in `switch_extras` (current attempt per switch and local port) and out of
+`measurements`/`measurement_attempts`, because local port 37 of b2 is not
+customer channel 37. The run table, CSV/JSON projections and COC do not show
+them; the main window's "Switch Extras..." dialog lists them per switch.
 
 For automatic current-band readback, each new/continued/retested acquisition
 refreshes band evidence. During acquisition, the band is checked once before

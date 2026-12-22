@@ -1296,7 +1296,9 @@ def validate_measurement_run_switch(spec, run_switches) -> None:
     Single-switch runs (no snapshots) never name a run switch. On a
     multi-switch run every customer-channel measurement names the
     channel-serving switch whose range holds its routed global port, at the
-    matching local port. Extra-port candidates on multi-switch runs are Stage 3.
+    matching local port. An extra-port candidate names a channel-serving
+    switch and stores ``physical_port = local_port`` above that switch's
+    customer count (proposal section 7.5).
     """
 
     items = tuple(run_switches or ())
@@ -1304,8 +1306,6 @@ def validate_measurement_run_switch(spec, run_switches) -> None:
         if spec.run_switch_id is not None:
             raise ValueError("A single-switch run cannot record a run switch")
         return
-    if spec.measurement_role != MEASUREMENT_ROLE_LOGICAL_CHANNEL:
-        raise ValueError("Extra-port testing is not yet supported on multi-switch units")
     if spec.run_switch_id is None:
         raise ValueError("A multi-switch run measurement must name its switch")
     run_switch = next(
@@ -1314,6 +1314,18 @@ def validate_measurement_run_switch(spec, run_switches) -> None:
     )
     if run_switch is None:
         raise ValueError("The measurement switch does not belong to this run")
+    if spec.measurement_role != MEASUREMENT_ROLE_LOGICAL_CHANNEL:
+        if run_switch.switch_role != SWITCH_ROLE_CHANNEL_SERVING:
+            raise ValueError("Extra ports belong to a channel-serving switch")
+        customer_count = int(run_switch.channel_end) - int(run_switch.channel_start) + 1
+        if spec.local_port is None or int(spec.physical_port) != int(spec.local_port):
+            raise ValueError("A switch extra port stores its local port as the physical port")
+        if int(spec.local_port) <= customer_count:
+            raise ValueError(
+                "Local port %d is a customer channel of b%d, not an extra port"
+                % (int(spec.local_port), int(run_switch.cli_board_number))
+            )
+        return
     port = int(spec.physical_port)
     if not run_switch.serves(port):
         raise ValueError("The measurement switch does not serve this channel")

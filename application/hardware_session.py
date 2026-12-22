@@ -30,6 +30,8 @@ class HardwareRunSession:
     extra_port_candidate: int | None = None
     highest_confirmed_extra_port: int | None = None
     extra_channel_routing_method: str = ExtraChannelRoutingMethod.SCPI_MAPPED.value
+    # Multi-switch extras test: the switch under test (e.g. "b2"), else None.
+    extra_switch_label: str | None = None
 
     def begin(self, *, retest: bool, plan: HardwareRunPlan | None) -> None:
         """Start a fresh UI session from a normalized run plan."""
@@ -41,6 +43,7 @@ class HardwareRunSession:
         self.extra_port_candidate = None
         self.highest_confirmed_extra_port = None
         self.extra_channel_routing_method = ExtraChannelRoutingMethod.SCPI_MAPPED.value
+        self.extra_switch_label = None
         self.clear_pending()
 
     @property

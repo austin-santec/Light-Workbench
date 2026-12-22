@@ -95,11 +95,11 @@ class MigrationDiscoveryTests(unittest.TestCase):
     def test_bundled_migrations_are_discovered(self):
         migrations = discover_migrations()
 
-        self.assertEqual([item.migration_id for item in migrations], [1, 2, 3, 4, 5, 6, 7, 8, 9])
+        self.assertEqual([item.migration_id for item in migrations], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
         self.assertEqual(migrations[0].name, "initial_schema")
         self.assertEqual(migrations[1].name, "nonnegative_measurement_losses")
         self.assertEqual(migrations[7].name, "switch_cli_firmware")
-        self.assertEqual(migrations[-1].name, "multi_switch_units")
+        self.assertEqual(migrations[-1].name, "per_switch_extra_attempts")
         self.assertIn("UX_IL_RUN_SESSIONS_open", migrations[6].script)
         self.assertIn("vw_RunTimingSummary", migrations[6].script)
         self.assertIn("last_reported_scpi_channel_count", migrations[5].script)
@@ -359,7 +359,7 @@ class SqlServerMigrationIntegrationTests(unittest.TestCase):
         ).apply()
 
         self.assertEqual(result.applied_ids, ())
-        self.assertEqual(result.current_version, 9)
+        self.assertEqual(result.current_version, 10)
 
     def _insert_switch(self, cursor, serial):
         return cursor.execute(
