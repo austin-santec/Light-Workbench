@@ -201,6 +201,35 @@ observations. [TESTING_AND_RELEASE](docs/TESTING_AND_RELEASE.md) owns procedures
 
 ## Recent Implementation Records
 
+### 2026-12-21 — Multi-switch Stage 2b: Switch Setup dialog, board scan and attestation (committed on `multi-switch-handling`)
+
+- **Approval/status:** "Commit and start 2b" (user, 2026-12-21).
+  **Implemented / Automated Verified (fakes, in-memory repositories, offscreen
+  dialog) / Manual and hardware verification pending.**
+- **Change:**
+  - [application/switch_setup_workflow.py](application/switch_setup_workflow.py):
+    load a unit's setup and any single-switch (placeholder) record, merge a
+    scan, compare saved vs scanned boards (board serial changed / new / missing),
+    copy a layout from another unit, and build one atomic `SwitchSetupChangeSpec`
+    (corrections, board-only replacements, switch replacements with reason,
+    placeholder hand-over with attestations).
+  - [ui/switch_setup_dialog.py](ui/switch_setup_dialog.py): per-board table (b0
+    fixed main selector; others Channel-serving / Not used), Scan Boards, Apply
+    Layout, Copy From Unit, reason, per-board decisions, attestation checkboxes.
+  - [ui/switch_setup_workflow.py](ui/switch_setup_workflow.py) and
+    [ilm_app.py](ilm_app.py): "Switch Setup..." button in Hardware test setup
+    (row 4, left); creates the database unit on confirmation if missing.
+  - Board scan: `SantecOpticalSwitch.scan_switch_boards`,
+    `SantecFirmwareClient.query(address, board_number)` (`b<N> fw`, MEMSx only,
+    per the 2026-12-21 capture), manager `request_switch_board_scan`.
+- **Checks:** `tests.test_switch_setup_workflow` 17 OK; full
+  `python -B -m unittest discover -s tests` 1142 OK, 16 skipped (opt-in SQL).
+  The dialog was rendered off-screen and inspected.
+- **Not verified / not done:** no real scan on 19259 or any unit; the
+  main-window button was not exercised manually; Refresh Bands and the
+  pre-run "Switch setup unchanged?" prompt belong to 2c; 0009 is still not
+  applied to `LWBTestDB`, so the button fails there until it is.
+
 ### 2026-12-21 — Multi-switch Stage 2a: migration 0009, records and repositories (committed on `multi-switch-handling`)
 
 - **Approval/status:** the user approved "Start Stage 2" of the multi-switch

@@ -236,6 +236,7 @@ from ui.operator_session import OperatorSessionDialog
 from ui.switch_band import SwitchBandPanel
 from ui.switch_band_workflow import SwitchBandWorkflowMixin
 from ui.switch_firmware import SwitchFirmwareWorkflowMixin
+from ui.switch_setup_workflow import SwitchSetupWorkflowMixin
 from ui.idle_live_workflow import IdleLiveWorkflowMixin
 from ui.reading_table import ReadingTablePresenter, ReadingTableRow
 from application.idle_live import IDLE_LIVE_OWNER
@@ -864,7 +865,13 @@ class ShortcutButton(QPushButton):
         self.setAccessibleName(str(title))
 
 
-class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandWorkflowMixin, QMainWindow):
+class MainWindow(
+    IdleLiveWorkflowMixin,
+    SwitchFirmwareWorkflowMixin,
+    SwitchBandWorkflowMixin,
+    SwitchSetupWorkflowMixin,
+    QMainWindow,
+):
     reference_values_changed = pyqtSignal(float, float)
 
     def __init__(
@@ -981,6 +988,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
         )
         self._init_band_workflow()
         self._init_firmware_workflow()
+        self._init_switch_setup_workflow()
         self.hardware_connection_manager.device_status_changed.connect(
             self._hardware_device_status_changed
         )
@@ -2380,6 +2388,7 @@ class MainWindow(IdleLiveWorkflowMixin, SwitchFirmwareWorkflowMixin, SwitchBandW
         self.hardware_operating_band.addItems(["O band", "C band"])
         self.hardware_operating_band.setCurrentText("O band")
         hardware_setup_layout.addWidget(self.hardware_operating_band, 4, 3)
+        hardware_setup_layout.addWidget(self._build_switch_setup_button(), 4, 0, 1, 2)
         self.reference_second_label = QLabel("1550 ref:")
         self.reference_1550_spin = QDoubleSpinBox()
         self.reference_1550_spin.setRange(-100.0, 100.0)

@@ -38,6 +38,7 @@ class HardwareConnectionManager(QObject):
     switch_ip_query_finished = pyqtSignal(str, object, object)
     switch_band_operation_finished = pyqtSignal(str, str, object, object)
     switch_firmware_query_finished = pyqtSignal(str, object, object)
+    switch_board_scan_finished = pyqtSignal(str, object, object)
     measurement_remote_mode_finished = pyqtSignal(object)
 
     def __init__(self, hardware_factory: HardwareFactory, parent=None, support_logger=None):
@@ -234,6 +235,33 @@ class HardwareConnectionManager(QObject):
 
         future.add_done_callback(notify)
         return future
+
+    def request_switch_board_scan(self, operation_id: str) -> Future:
+        """Scan CLI boards and MEMSx board fw for Switch Setup."""
+        future = self._submit(self._scan_switch_boards)
+
+        def notify(completed):
+            try:
+                result, error = completed.result(), None
+            except Exception as caught:
+                result, error = None, caught
+            self.switch_board_scan_finished.emit(operation_id, result, error)
+
+        future.add_done_callback(notify)
+        return future
+
+    def _scan_switch_boards(self):
+        token = object()
+        capability = HardwareCapability.OPTICAL_SWITCH
+        self._acquire(capability, token, "Scan switch boards", connect_if_needed=False)
+        try:
+            with self._lock:
+                device = self._devices[capability]
+            if not callable(getattr(device, "scan_switch_boards", None)):
+                raise ValueError("The connected switch does not support board scans.")
+            return self.invoke(capability, token, "scan_switch_boards")
+        finally:
+            self._release(capability, token)
 
     def request_switch_metadata(self, band_request_id: str, firmware_request_id: str) -> Future:
         """Collect connection metadata once, publishing independent band/fw results."""
@@ -748,7 +776,7 @@ class HardwareConnectionManager(QObject):
         except Exception as error:
             # A rejected/unsupported CLI register or TCP failure must not tear
             # down the otherwise usable USB/SCPI connection (manual fallback).
-            if method_name not in {"get_band_state", "change_band", "read_current_band", "get_cli_firmware", "get_connection_metadata"} or getattr(
+            if method_name not in {"get_band_state", "change_band", "read_current_band", "get_cli_firmware", "get_connection_metadata", "scan_switch_boards"} or getattr(
                 error, "communication_failure", False
             ):
                 self._mark_failed(capability, device, error)

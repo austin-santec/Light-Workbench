@@ -28,6 +28,7 @@ from domain.switch_boards import (
     MultiBoardCliUnsupportedError,
     SwitchBoardInventory,
     SwitchBoardLayoutResult,
+    SwitchBoardScanResult,
 )
 from domain.switch_firmware import SwitchFirmwareInfo
 from domain.switch_metadata import SwitchMetadataResult
@@ -1237,6 +1238,51 @@ class SantecOpticalSwitch:
             except (OSError, ValueError, RuntimeError) as error:
                 return SwitchBoardLayoutResult(error=str(error))
             return self._read_board_layout(address)
+
+    def scan_switch_boards(self) -> SwitchBoardScanResult:
+        """Re-read ``boards`` and MEMSx board fw for Switch Setup, without raising.
+
+        The cached layout is replaced, so later routing gates use this scan.
+        Only commands from the capture are sent: ``boards`` and ``b<N> fw``
+        for MEMSx boards named by this scan. USB/VISA failures while reading
+        the IP still propagate.
+        """
+        with self._routing_lock:
+            self._require_connection()
+            if self.model != "OSX-150":
+                return SwitchBoardScanResult(
+                    SwitchBoardLayoutResult(
+                        error="CLI board queries are available only for OSX-150."
+                    )
+                )
+            try:
+                address = self.get_ip_address()
+            except SwitchCommunicationError:
+                raise
+            except (OSError, ValueError, RuntimeError) as error:
+                return SwitchBoardScanResult(SwitchBoardLayoutResult(error=str(error)))
+            self._board_inventory = None
+            layout = self._read_board_layout(address)
+            firmware, errors = {}, {}
+            if layout.inventory is not None:
+                for board in layout.inventory.boards:
+                    if not board.is_mems:
+                        continue
+                    try:
+                        firmware[board.number] = self._firmware_client.query(
+                            address, board.number
+                        )
+                    except (OSError, ValueError, RuntimeError) as error:
+                        errors[board.number] = str(error)
+                        self._trace(
+                            "switch_board_firmware_read",
+                            device_category="optical_switch",
+                            network_address=address,
+                            details=board.address,
+                            error_message=str(error)[:500],
+                            status="error",
+                        )
+            return SwitchBoardScanResult(layout, firmware, errors)
 
     def set_physical_port(self, physical_port: int, maximum_port: int = 64):
         """Route one physical port through the isolated engineering CLI.

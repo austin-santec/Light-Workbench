@@ -359,7 +359,12 @@ A multi-board OSX-150 holds several physical switches behind one main selector
 at CLI board `b0`, which every optical path passes through. Board serials name
 electronics only; boards are replaceable. Implemented in the schema,
 `domain/database_records.py`, `domain/switch_setup.py` and both repository
-backends; the Switch Setup dialog, run start and COC use are later Stage 2 slices.
+backends. The Switch Setup dialog (Stage 2b, `application/switch_setup_workflow.py`)
+writes it: rows are matched to active assignments by physical switch serial;
+a changed board serial on a matched switch is a board-only replacement unless
+the operator picks "Correct setup"; an unlisted switch ends with the operator's
+reason; a single-switch record is ended with "Replaced by per-switch setup"
+and optional per-switch attestations. Run start and COC use are later slices.
 
 - `UNIT_SWITCH_ASSIGNMENTS.switch_role` is `single` (existing rows, default),
   `main_selector` (board 0, no channels) or `channel_serving` (board above 0,

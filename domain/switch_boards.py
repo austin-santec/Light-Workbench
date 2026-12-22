@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Mapping
 
 BOARDS_COMMAND = "boards"
 MEMS_BOARD_TYPE = "MEMSx"
@@ -118,6 +120,33 @@ class SwitchBoardLayoutResult:
         return ""
 
 
+@dataclass(frozen=True)
+class SwitchBoardScanResult:
+    """Fresh board layout plus per-board fw for a Switch Setup scan.
+
+    Firmware is read only from MEMSx boards: the captured ``b<N> fw`` replies
+    come from MEMSx boards, and no OPTx board reply has been captured.
+    """
+
+    layout: SwitchBoardLayoutResult
+    firmware: Mapping = field(default_factory=dict)
+    firmware_errors: Mapping = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "firmware", MappingProxyType(dict(self.firmware)))
+        object.__setattr__(
+            self, "firmware_errors", MappingProxyType(dict(self.firmware_errors))
+        )
+
+
+def board_firmware_command(board_number: int) -> str:
+    """The captured board-prefixed fw query for a board from the latest scan."""
+    number = int(board_number)
+    if number < 0 or number > 999:
+        raise ValueError("Invalid board number.")
+    return "b%d fw" % number
+
+
 def _reject_duplicate_keys(pairs):
     result = {}
     for key, value in pairs:
@@ -166,5 +195,7 @@ __all__ = [
     "SwitchBoard",
     "SwitchBoardInventory",
     "SwitchBoardLayoutResult",
+    "SwitchBoardScanResult",
+    "board_firmware_command",
     "parse_switch_boards",
 ]

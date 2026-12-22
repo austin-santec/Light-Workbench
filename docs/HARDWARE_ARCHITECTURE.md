@@ -368,8 +368,18 @@ offering the CLI-direct extra-port phase. On a multi-board or unreadable
 layout, a full pass emits `NOT_OFFERED` with reason `multi_board_unit` or
 `board_layout_unavailable`, and an `Extra channels only` run fails with the
 explanation before any route. The adapter's route refusal remains as a second
-safety layer. Board-addressed per-switch band, firmware and extra-port support
-is planned with Switch Setup and is not implemented.
+safety layer. Board-addressed per-switch band and extra-port support is not
+implemented.
+
+**Switch Setup board scan (Stage 2b).** `scan_switch_boards()` re-reads `boards`
+(replacing the cached layout) and then sends `b<N> fw` only to MEMSx boards named
+by that scan, matching the captured `b1 fw` / `b4 fw` replies; their reply
+format is the existing fw parser's. No OPTx `fw` reply has been captured, so the
+main selector's firmware is not read. A per-board fw failure is reported for
+that board and does not fail the scan. The scan is non-raising (except
+USB/VISA failures while reading the IP) and runs on the hardware executor via
+`HardwareConnectionManager.request_switch_board_scan`, which emits
+`switch_board_scan_finished`. It sends no band, write or route command.
 
 The `boards` reply format and the `Invalid register address` replies come from
 one read-only capture on 2026-12-21. Packet framing of `boards` across

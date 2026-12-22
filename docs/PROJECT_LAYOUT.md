@@ -25,6 +25,9 @@ exposes the fixed fw query. Migration 0008 adds nullable switch-level JSON.
 Multi-board setup rules (roles, ranges, local ports, validation): `domain/switch_setup.py`;
 per-switch assignment, run-switch and attestation records: `domain/database_records.py`;
 schema: migration 0009.
+Switch Setup load/compare/save: `application/switch_setup_workflow.py`; dialog:
+`ui/switch_setup_dialog.py`; main-window button and async board scan:
+`ui/switch_setup_workflow.py` (mixin).
 `domain/switch_metadata.py` models independent band/fw outcomes from a single
 operation. The optical-switch adapter shares one fresh IP within that operation;
 the manager and existing band/firmware controllers coordinate its request IDs.
