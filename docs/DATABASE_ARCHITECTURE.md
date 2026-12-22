@@ -5,14 +5,16 @@
 Status: implemented through assignment-scoped iterative replacement analysis,
 permanent run voiding, persistent analysis history, and read-only database
 reporting. The current schema includes forward-only migrations through
-`0010_per_switch_extra_attempts.sql`. Migration 0009 adds per-switch assignments for
+`0011_per_switch_confirmed_extras.sql`. Migration 0009 adds per-switch assignments for
 multi-board OSX-150 units, run switch snapshots, measurement switch identity and
 placeholder attestations; see [Multi-switch units](#multi-switch-units-migration-0009).
 Migration 0010 changes only indexes/constraints: extra-candidate attempt
 uniqueness becomes per switch (`run_id, run_switch_id, local_port, attempt`)
 for rows naming a run switch, which must store `physical_port = local_port`;
-rows without a switch keep the 0006 rule. Both have been applied and tested
-only on the isolated integration database; applying them to `LWBTestDB` or a
+rows without a switch keep the 0006 rule. Migration 0011 redefines only the
+`vw_ConfirmedExtraPorts` view: an extra naming a run switch is listed under
+that switch's assignment (local ports above its customer count). 0009-0011
+have been applied and tested only on the isolated integration database; applying them to `LWBTestDB` or a
 deployment target is a separate, approved step.
 Migration 0008 adds nullable CLI firmware JSON
 on the physical switch record; applying and verifying it is a separate deployment
@@ -389,6 +391,16 @@ Stage 3a: a multi-switch extra candidate names a channel-serving run switch,
 stores `physical_port = local_port` above that switch's customer count, and
 is not subject to the front-panel-count rule for unswitched extras
 (`validate_measurement_run_switch`, migration 0010).
+Stage 3b (D17-D19): replacements and spares of a multi-switch unit are
+recorded on the channel-serving switch's own assignment, in its local ports.
+A channel-serving install stores `initial_channel_map_json` as customer
+channel -> local port (`serving_channel_map`); a range correction rewrites it
+and is refused once that switch has replacements. `CHANNEL_REPLACEMENTS` and
+`DESIGNATED_SPARES` are unchanged: a replacement port must be a confirmed
+extra of the same switch (0011 view), and the related run may be any run
+that recorded the switch (`IL_RUN_SWITCHES`). A regular reading's
+`local_port` is the channel's baseline local port or, after a replacement,
+the extra port it moved to.
 
 - `UNIT_SWITCH_ASSIGNMENTS.switch_role` is `single` (existing rows, default),
   `main_selector` (board 0, no channels) or `channel_serving` (board above 0,

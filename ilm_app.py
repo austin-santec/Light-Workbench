@@ -8856,6 +8856,11 @@ class MainWindow(
                     )
                 run_switch_id = owner.run_switch_id
                 local_port = owner.local_port_for(physical_port)
+                eligibility = self.database_run_context.multi_switch_eligibility
+                if eligibility is not None:
+                    # A recorded replacement moves the channel to another
+                    # local port of the same switch (D16, D17).
+                    local_port = eligibility.local_port_for(physical_port, local_port)
             if self.database_pending_measurement is None:
                 self.database_pending_measurement = (
                     self.database_workflow.measurements.prepare_measurement(
@@ -11030,6 +11035,11 @@ class MainWindow(
 
     def show_replacement_analysis(self, launch_source="manual_button"):
         """Calculate advisory replacements using the existing operator workflow."""
+        context = self.database_run_context
+        if context is not None and getattr(context, "is_multi_switch", False):
+            # Multi-switch units are analysed and recorded per switch (Stage 3b).
+            self.show_switch_replacements()
+            return
         if not isinstance(launch_source, str) or not launch_source.strip():
             launch_source = "manual_button"
         if self.run_data is None or not self.run_data.measurements:

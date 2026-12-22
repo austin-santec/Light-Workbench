@@ -24,7 +24,7 @@ transport in `hardware/santec_cli_transport.py`; `hardware/santec_firmware.py`
 exposes the fixed fw query. Migration 0008 adds nullable switch-level JSON.
 Multi-board setup rules (roles, ranges, local ports, validation): `domain/switch_setup.py`;
 per-switch assignment, run-switch and attestation records: `domain/database_records.py`;
-schema: migrations 0009-0010.
+schema: migrations 0009-0011.
 Switch Setup load/compare/save: `application/switch_setup_workflow.py`; dialog:
 `ui/switch_setup_dialog.py`; main-window button and async board scan:
 `ui/switch_setup_workflow.py` (mixin).

@@ -1234,6 +1234,27 @@ def correction_history_entry(
     return entry
 
 
+def serving_channel_map(channel_start: int, channel_end: int) -> dict:
+    """Baseline routes of a channel-serving switch: customer channel -> local port.
+
+    Replacements and spares of that switch are recorded against this map in
+    local port numbers (user decision D19).
+    """
+
+    start, end = int(channel_start), int(channel_end)
+    return {channel: channel - start + 1 for channel in range(start, end + 1)}
+
+
+def range_changed(current, correction) -> bool:
+    return (
+        current.switch_role == SWITCH_ROLE_CHANNEL_SERVING
+        and (
+            correction.channel_start != current.channel_start
+            or correction.channel_end != current.channel_end
+        )
+    )
+
+
 def corrected_assignment(
     current: AssignmentRecord, correction: AssignmentCorrectionSpec, entry: dict | None
 ) -> AssignmentRecord:
@@ -1243,9 +1264,15 @@ def corrected_assignment(
 
     if entry is None:
         return current
+    extra = {}
+    if range_changed(current, correction):
+        extra["initial_channel_map"] = serving_channel_map(
+            correction.channel_start, correction.channel_end
+        )
     return replace(
         current,
         **correction.values(),
+        **extra,
         board_firmware=(
             correction.board_firmware
             if correction.board_firmware is not None
@@ -1329,7 +1356,11 @@ def validate_measurement_run_switch(spec, run_switches) -> None:
     port = int(spec.physical_port)
     if not run_switch.serves(port):
         raise ValueError("The measurement switch does not serve this channel")
-    if int(spec.local_port) != run_switch.local_port_for(port):
+    local = int(spec.local_port)
+    customer_count = int(run_switch.channel_end) - int(run_switch.channel_start) + 1
+    # Baseline local port, or an extra port the channel was replaced onto
+    # (replacements stay on the same switch, D17).
+    if local != run_switch.local_port_for(port) and local <= customer_count:
         raise ValueError("The local port does not match the switch channel range")
 
 

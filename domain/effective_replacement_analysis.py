@@ -247,8 +247,10 @@ def build_effective_replacement_projection(
     for run in included:
         for record in measurements_by_run.get(run.run_id, ()):
             if multi_switch is not None and not (
-                record.measurement_role == MEASUREMENT_ROLE_LOGICAL_CHANNEL
-                and multi_switch.allows(run.run_id, record)
+                multi_switch.allows(run.run_id, record)
+                if record.measurement_role == MEASUREMENT_ROLE_LOGICAL_CHANNEL
+                # Only a per-switch (local-space) projection takes extras.
+                else getattr(multi_switch, "allows_extra", lambda *_: False)(run.run_id, record)
             ):
                 continue
             source_measurements.append(record)

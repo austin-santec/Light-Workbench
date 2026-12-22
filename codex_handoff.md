@@ -201,6 +201,71 @@ observations. [TESTING_AND_RELEASE](docs/TESTING_AND_RELEASE.md) owns procedures
 
 ## Recent Implementation Records
 
+### 2026-12-22 — Switch Setup: a rescan no longer counts as a change
+
+- **Status:** Implemented / Automated Verified (memory). Stage 2b defect found
+  by the full suite before the Stage 3b commit; not caused by Stage 3b.
+- **Cause:** the firmware comparison included `queried_at_utc`, so any rescan
+  marked every MEMS board as corrected (audit entries, and a required reason on
+  switches used by earlier runs). The test passed only when both scans fell in
+  the same clock tick.
+- **Change:** [application/switch_setup_workflow.py](application/switch_setup_workflow.py)
+  ignores the query time when comparing firmware; regression test in
+  [tests/test_switch_setup_workflow.py](tests/test_switch_setup_workflow.py).
+- **Effect:** when only the query time differs, the saved query time is kept.
+- **Checks:** full suite 1174 OK, 16 skipped (no SQL connection configured; the
+  SQL tests were not rerun for this change).
+- **Not verified:** not exercised by hand or on hardware.
+
+### 2026-12-21 — Multi-switch Stage 3b: replacements and spares per switch, migration 0011 (committed on `multi-switch-handling`, base `91f587e`)
+
+- **Approval/status:** "Commit and start 3b" (user, 2026-12-21). User decisions
+  D17 (same switch only), D18 (1 spare per switch), D19 (per switch, local
+  ports; no new table) recorded in DATA_ARCHITECTURE. **Implemented /
+  Automated Verified (memory and isolated SQL, offscreen window) / Hardware and
+  manual verification pending.**
+- **Change:**
+  - [infrastructure/database/sql_migrations/0011_per_switch_confirmed_extras.sql](infrastructure/database/sql_migrations/0011_per_switch_confirmed_extras.sql):
+    `vw_ConfirmedExtraPorts` lists switch extras under the switch's assignment
+    (view only); memory repository mirrors it.
+  - [domain/database_records.py](domain/database_records.py): `serving_channel_map`
+    (customer channel -> local), `range_changed`; a regular reading may store a
+    replacement local port above the customer count.
+  - [application/switch_setup_workflow.py](application/switch_setup_workflow.py):
+    channel-serving installs store that map; both repositories rewrite it on a
+    range correction and refuse the correction once the switch has replacements.
+  - Both repositories: a replacement's related/source run may be any run that
+    recorded the switch; SQL routing context tolerates switches without an
+    SCPI channel count.
+  - [domain/multi_switch_run.py](domain/multi_switch_run.py): `build_switch_projection`,
+    `switch_local_measurements`, `replaced_local_routes`, eligibility
+    `local_routes` / `local_port_for` / stale readings.
+  - [domain/effective_replacement_analysis.py](domain/effective_replacement_analysis.py):
+    a per-switch projection may take extras (`allows_extra`).
+  - [application/database_primary_workflow.py](application/database_primary_workflow.py):
+    `build_switch_replacement_projections`, `serving_routings`.
+  - [ui/multi_switch_run_workflow.py](ui/multi_switch_run_workflow.py)
+    `SwitchReplacementsDialog` + `show_switch_replacements`;
+    [ilm_app.py](ilm_app.py): Analyze Replacements opens it on multi-switch runs;
+    regular readings store the replaced local port.
+- **Checks:** `tests.test_multi_switch_run` 31 OK; full suite 1173 OK, 16
+  skipped; `LWBTestDB_Integration` reset and migrated to 0011,
+  `tests.test_database_migrations tests.test_database_maintenance
+  tests.test_database_repositories` 36 OK (the multi-switch contract now
+  covers per-switch confirmed extras and a replacement on b2);
+  `tools.verify_database_backup` passed (11 migrations, 13 tables, 5 views,
+  DBCC clean). Running `tests.test_database_preflight` in the same process as
+  the SQL integration tests makes their connections fail
+  ("driver did not supply an error"); each passes separately. Pre-existing,
+  not investigated.
+- **Limits:** recommendations from the per-switch dialog are not stored as
+  analysis history (no `source_recommendation_id`); no manual (free-entry)
+  replacement in that dialog; the unit-level projection shows no replacement
+  verifications for multi-switch units. Switches installed before this change
+  have an empty channel map until their setup is saved again with a range change.
+- **Not verified:** dialog not exercised by hand; nothing on hardware;
+  0009-0011 not applied to `LWBTestDB`.
+
 ### 2026-12-21 — Multi-switch Stage 3a: extras test on multi-board units, migration 0010 (committed on `multi-switch-handling`)
 
 - **Approval/status:** "Commit and start Stage 3" (user, 2026-12-21). User

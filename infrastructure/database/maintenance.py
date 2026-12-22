@@ -14,7 +14,7 @@ RESTORE_VERIFICATION_DATABASE_NAME = "LWBTestDB_RestoreVerification"
 _SAFE_DATABASE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,127}$")
 
 
-# Application tables and views created by the bundled migrations (0001-0010).
+# Application tables and views created by the bundled migrations (0001-0011).
 # Update when a migration adds or drops a table or view.
 EXPECTED_SCHEMA_TABLE_COUNT = 13
 EXPECTED_SCHEMA_VIEW_COUNT = 5

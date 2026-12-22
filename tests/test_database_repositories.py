@@ -545,7 +545,7 @@ class MultiSwitchContractMixin:
                 internal[name].switch_id,
                 changed_at,
                 "AT",
-                {},
+                {channel: channel - start + 1 for channel in range(start, end + 1)},
                 switch_role="channel_serving",
                 cli_board_number=board,
                 channel_start=start,
@@ -714,6 +714,42 @@ class MultiSwitchContractMixin:
             sorted(current_extras),
             sorted([(b2_snapshot.run_switch_id, 37, 2), (run_switches[1].run_switch_id, 37, 1)]),
         )
+
+        # Stage 3b: a switch's extras, replacements and spares are its own,
+        # in local ports (migration 0011 view; D17-D19).
+        def confirmed(assignment):
+            return [
+                item.physical_port
+                for item in repository.confirmed_extra_ports_for_assignment(
+                    assignment.assignment_id
+                )
+            ]
+
+        self.assertEqual(confirmed(b2), [37])
+        self.assertEqual(confirmed(b1), [37])
+        self.assertEqual(confirmed(main), [])
+        with self.assertRaisesRegex(ValueError, "extra-port measurement"):
+            repository.append(
+                ReplacementSpec(b2.assignment_id, 41, 5, 38, "Failing", "AT",
+                                changed_at + timedelta(seconds=1), run.run_id)
+            )
+        replaced = repository.append(
+            ReplacementSpec(b2.assignment_id, 40, 4, 37, "Failing", "AT",
+                            changed_at + timedelta(seconds=1), run.run_id)
+        )
+        self.assertEqual(replaced.related_run_id, run.run_id)
+        self.assertEqual(
+            {
+                item.logical_channel: item.effective_physical_port
+                for item in repository.current_channel_map(b2.assignment_id)
+            }[40],
+            37,
+        )
+        moved = repository.append_next(
+            _write_spec(run.run_id, 40, b2_snapshot.run_switch_id, 37,
+                        written_at_utc=changed_at + timedelta(seconds=2))
+        )
+        self.assertEqual((moved.local_port, moved.attempt_number), (37, 3))
 
         with self.assertRaisesRegex(ValueError, "in-progress"):
             repository.apply_switch_setup(

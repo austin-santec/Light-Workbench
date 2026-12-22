@@ -15,7 +15,7 @@ common band or ``Mixed``.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Iterable, Mapping, Sequence
 
@@ -341,6 +341,10 @@ class MultiSwitchEligibility:
 
     references: Mapping[int, ChannelReference]
     ports_by_run: Mapping[int, frozenset]
+    # Replaced channels only: customer channel -> (current local, baseline local).
+    local_routes: Mapping[int, tuple] = field(default_factory=dict)
+    # Readings known (from loaded history) to predate a channel's replacement.
+    stale_measurement_ids: frozenset = frozenset()
 
     def allows(self, run_id, record) -> bool:
         port = getattr(record, "physical_port", None)
@@ -348,7 +352,27 @@ class MultiSwitchEligibility:
             port = getattr(record, "logical_channel", None)
         if port is None:
             port = getattr(record, "channel", None)
-        return port is not None and int(port) in self.ports_by_run.get(run_id, frozenset())
+        if port is None or int(port) not in self.ports_by_run.get(run_id, frozenset()):
+            return False
+        return not self.predates_replacement(record, int(port))
+
+    def predates_replacement(self, record, channel: int) -> bool:
+        """A reading taken through a local port the channel no longer uses."""
+
+        route = self.local_routes.get(int(channel))
+        if route is None:
+            return False
+        if hasattr(record, "local_port"):
+            local = record.local_port
+            return int(route[1] if local is None else local) != int(route[0])
+        identity = getattr(record, "measurement_id", None)
+        return identity is not None and int(identity) in self.stale_measurement_ids
+
+    def local_port_for(self, channel: int, baseline: int) -> int:
+        """Local port a regular reading of *channel* goes through now (D16)."""
+
+        route = self.local_routes.get(int(channel))
+        return int(baseline) if route is None else int(route[0])
 
     def eligible_run_ids(self) -> frozenset:
         return frozenset(run_id for run_id, ports in self.ports_by_run.items() if ports)
@@ -361,9 +385,11 @@ def build_multi_switch_eligibility(
     main_assignment,
     attestations: Sequence = (),
     active_assignments=None,
+    local_routes: Mapping | None = None,
+    histories: Mapping | None = None,
 ) -> MultiSwitchEligibility:
     references = channel_references(target_run_switches, active_assignments)
-    return MultiSwitchEligibility(
+    eligibility = MultiSwitchEligibility(
         references,
         {
             run.run_id: eligible_ports(
@@ -375,7 +401,38 @@ def build_multi_switch_eligibility(
             )
             for run in runs
         },
+        dict(local_routes or {}),
     )
+    if not eligibility.local_routes or not histories:
+        return eligibility
+    stale = frozenset(
+        int(record.measurement_id)
+        for rows in histories.values()
+        for record in rows
+        if record.logical_channel is not None
+        and eligibility.predates_replacement(record, int(record.logical_channel))
+    )
+    from dataclasses import replace as replace_record
+
+    return replace_record(eligibility, stale_measurement_ids=stale)
+
+
+def replaced_local_routes(routings_by_serving_assignment: Mapping) -> dict:
+    """Customer channel -> (current local, baseline local) for replaced channels.
+
+    Takes each active channel-serving assignment's routing snapshot (its
+    channel map is customer channel -> local port, D19).
+    """
+
+    routes = {}
+    for routing in routings_by_serving_assignment.values():
+        for item in routing.channel_map:
+            if int(item.effective_physical_port) != int(item.initial_physical_port):
+                routes[int(item.logical_channel)] = (
+                    int(item.effective_physical_port),
+                    int(item.initial_physical_port),
+                )
+    return routes
 
 
 # -- multi-board extra-port targets (proposal section 9) -----------------------
@@ -436,12 +493,160 @@ def switch_extra_targets(run_switches: Sequence, boards: Iterable[int] | None = 
     return tuple(sorted(result, key=lambda target: target.cli_board_number))
 
 
+# -- per-switch replacement analysis (Stage 3b, D17-D19) ----------------------
+
+SWITCH_DESIGNATED_SPARE_COUNT = 1  # user decision D18: one per switch
+
+
+class _PrefilteredRuns:
+    """Run-level gate for a per-switch projection whose rows are already scoped."""
+
+    def __init__(self, run_ids):
+        self._run_ids = frozenset(run_ids)
+
+    def eligible_run_ids(self):
+        return self._run_ids
+
+    def allows(self, _run_id, _record) -> bool:
+        return True
+
+    def allows_extra(self, _run_id, _record) -> bool:
+        return True
+
+
+def switch_local_measurements(
+    serving_switch,
+    runs,
+    measurements_by_run,
+    run_switches_by_run,
+    eligibility,
+):
+    """One switch's readings re-indexed to its local space.
+
+    Customer readings become ``logical_channel = channel - start + 1`` with
+    ``physical_port`` = the local port actually measured (``local_port``, or
+    the baseline for placeholder-era rows); extras of the same switch keep
+    their local port. Only eligible customer readings are kept (section 10).
+    """
+
+    from dataclasses import replace as replace_record
+
+    from domain.database_records import (
+        MEASUREMENT_ROLE_EXTRA_CANDIDATE,
+        MEASUREMENT_ROLE_LOGICAL_CHANNEL,
+    )
+
+    start, end = int(serving_switch.channel_start), int(serving_switch.channel_end)
+    assignment_id = int(serving_switch.assignment_id)
+    result = {}
+    for run in runs:
+        switch_ids = {
+            int(item.run_switch_id)
+            for item in run_switches_by_run.get(run.run_id, ())
+            if int(item.assignment_id) == assignment_id
+        }
+        rows = []
+        for record in measurements_by_run.get(run.run_id, ()):
+            if record.measurement_role == MEASUREMENT_ROLE_LOGICAL_CHANNEL:
+                channel = int(record.logical_channel)
+                if not start <= channel <= end:
+                    continue
+                if not eligibility.allows(run.run_id, record):
+                    continue
+                local = (
+                    int(record.local_port)
+                    if record.local_port is not None
+                    else channel - start + 1
+                )
+                rows.append(
+                    replace_record(
+                        record, logical_channel=channel - start + 1, physical_port=local
+                    )
+                )
+            elif (
+                record.measurement_role == MEASUREMENT_ROLE_EXTRA_CANDIDATE
+                and record.run_switch_id is not None
+                and int(record.run_switch_id) in switch_ids
+            ):
+                rows.append(record)
+        if rows:
+            result[run.run_id] = tuple(rows)
+    return result
+
+
+def build_switch_projection(
+    context_run,
+    serving_switch,
+    runs,
+    measurements_by_run,
+    run_switches_by_run,
+    eligibility,
+    routing,
+    profile,
+):
+    """Replacement analysis for one channel-serving switch, in local ports.
+
+    Logical channels in the result are local (1..customer count); add
+    ``channel_start - 1`` for the customer channel. Candidates are that
+    switch's own extras only (D17); one designated spare (D18).
+    """
+
+    from dataclasses import replace as replace_record
+
+    from domain.effective_replacement_analysis import build_effective_replacement_projection
+
+    start = int(serving_switch.channel_start)
+    count = int(serving_switch.channel_end) - start + 1
+    local = switch_local_measurements(
+        serving_switch, runs, measurements_by_run, run_switches_by_run, eligibility
+    )
+    local_context = replace_record(context_run, front_panel_channel_count=count)
+    replacements = tuple(
+        replace_record(
+            row,
+            assignment_id=context_run.assignment_id,
+            logical_channel=int(row.logical_channel) - start + 1,
+        )
+        for row in routing.replacement_history
+    )
+    # Baseline map plus the replacements visible to the context run, as the
+    # single-switch projection does (later activity must not leak backwards).
+    return build_effective_replacement_projection(
+        context_run=local_context,
+        # Every run is seen in this switch's local space (its customer count).
+        runs=tuple(
+            replace_record(run, front_panel_channel_count=count)
+            for run in runs
+            if run.run_id in local or run.run_id == context_run.run_id
+        ),
+        measurements_by_run=local,
+        effective_channel_map=(
+            {
+                int(item.logical_channel) - start + 1: int(item.initial_physical_port)
+                for item in routing.channel_map
+            }
+            # Switches installed before 3b have no stored map: local = baseline.
+            or {local_channel: local_channel for local_channel in range(1, count + 1)}
+        ),
+        replacements=replacements,
+        active_spares=routing.active_spares,
+        spare_event_ids=tuple(event.spare_event_id for event in routing.spare_history),
+        profile=profile,
+        bottom_spare_count=SWITCH_DESIGNATED_SPARE_COUNT,
+        multi_switch=_PrefilteredRuns(set(local) | {context_run.run_id}),
+    )
+
+
 __all__ = [
+    "SWITCH_DESIGNATED_SPARE_COUNT",
+    "build_switch_projection",
+    "switch_local_measurements",
     "SwitchExtraTarget",
     "switch_extra_targets",
     "ChannelReference",
     "MultiSwitchEligibility",
     "build_multi_switch_eligibility",
+    "replaced_local_routes",
     "channel_references",
     "eligible_ports",
     "SOURCE_CLI_READBACK",

@@ -147,6 +147,23 @@ class SwitchSetupWorkflowTests(unittest.TestCase):
         self.assertEqual(corrected.correction_history[0]["kind"], "board_replaced")
         self.assertEqual(record.removed, ())
 
+    def test_rescan_with_only_a_new_query_time_changes_nothing(self):
+        self.hand_over()
+        state = self.workflow.load(self.unit.unit_id)
+        rows = [
+            replace(row, board_firmware=dict(row.board_firmware, queried_at_utc="2027-01-01T00:00:00Z"))
+            if row.board_firmware is not None else row
+            for row in entries_from_scan(captured_scan(), state.entries)
+        ]
+        self.assertIsNone(self.workflow.build_change(state, rows, "AT"))
+        updated = [
+            replace(row, board_firmware=dict(row.board_firmware, version="02.00.00"))
+            if row.cli_board_number == 1 else row
+            for row in rows
+        ]
+        (correction,) = self.workflow.build_change(state, updated, "AT").corrections
+        self.assertEqual(correction.cli_board_number, 1)
+
     def test_correct_setup_decision_records_a_correction(self):
         self.hand_over()
         state = self.workflow.load(self.unit.unit_id)

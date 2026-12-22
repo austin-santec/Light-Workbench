@@ -14,6 +14,7 @@ from domain.database_records import (
     SwitchSetupChangeRecord,
     SwitchSetupChangeSpec,
     corrected_assignment,
+    range_changed,
     correction_history_entry,
     validate_active_switch_set,
     validate_measurement_run_switch,
@@ -1668,7 +1669,9 @@ class SqlRepositories(SqlRunSessions):
             ).fetchone()
             if source is None:
                 raise ValueError("Source replacement recommendation does not exist")
-            if int(source[1]) != spec.assignment_id:
+            if int(source[1]) != spec.assignment_id and not self._run_covers_assignment(
+                cursor, source[0], spec.assignment_id
+            ):
                 raise ValueError("Source replacement recommendation belongs to another assignment")
             try:
                 if _mapping(source[3]).get("source_snapshot", {}).get(
@@ -1718,11 +1721,7 @@ class SqlRepositories(SqlRunSessions):
                     "measurement for this assignment"
                 )
         if spec.related_run_id is not None:
-            related = cursor.execute(
-                "SELECT assignment_id FROM dbo.IL_RUNS WHERE run_id = ?",
-                spec.related_run_id,
-            ).fetchone()
-            if related is None or int(related[0]) != spec.assignment_id:
+            if not self._run_covers_assignment(cursor, spec.related_run_id, spec.assignment_id):
                 raise ValueError("Related run does not belong to this assignment")
         if spec.source_recommendation_id is not None:
             recommendation = cursor.execute(
@@ -1741,13 +1740,7 @@ class SqlRepositories(SqlRunSessions):
             ).fetchone()
             if recommendation is None:
                 raise ValueError("Source replacement recommendation does not exist")
-            source_assignment = cursor.execute(
-                "SELECT assignment_id FROM dbo.IL_RUNS WHERE run_id = ?",
-                recommendation[3],
-            ).fetchone()
-            if source_assignment is None or int(source_assignment[0]) != int(
-                spec.assignment_id
-            ):
+            if not self._run_covers_assignment(cursor, recommendation[3], spec.assignment_id):
                 raise ValueError(
                     "Source replacement recommendation belongs to another assignment"
                 )
@@ -1908,6 +1901,22 @@ class SqlRepositories(SqlRunSessions):
             ).fetchall()
             return tuple(self._confirmed_extra(row) for row in rows)
 
+    @staticmethod
+    def _run_covers_assignment(cursor, run_id, assignment_id) -> bool:
+        """A run belongs to its anchor assignment and, on a multi-switch run,
+        to every switch it recorded (replacements are per switch, D19)."""
+        anchor = cursor.execute(
+            "SELECT assignment_id FROM dbo.IL_RUNS WHERE run_id = ?", int(run_id)
+        ).fetchone()
+        if anchor is None:
+            return False
+        if int(anchor[0]) == int(assignment_id):
+            return True
+        return cursor.execute(
+            "SELECT TOP 1 1 FROM dbo.IL_RUN_SWITCHES WHERE run_id = ? AND assignment_id = ?",
+            int(run_id), int(assignment_id),
+        ).fetchone() is not None
+
     def _routing_context(
         self,
         cursor,
@@ -1932,7 +1941,10 @@ class SqlRepositories(SqlRunSessions):
             raise ValueError("Routing assignment does not exist")
         if require_active and row[3] is not None:
             raise ValueError("Routing changes require an active assignment")
-        return row[0], row[1], _utc(row[2]), _utc(row[3]), int(row[4])
+        # Internal (per-board) switches report no SCPI channel count.
+        return row[0], row[1], _utc(row[2]), _utc(row[3]), (
+            None if row[4] is None else int(row[4])
+        )
 
     def _current_channel_map(self, cursor, assignment_id: int):
         rows = cursor.execute(
@@ -2157,6 +2169,13 @@ class SqlRepositories(SqlRunSessions):
                     raise ValueError(
                         "A reason is required to correct a switch used by earlier runs"
                     )
+                if range_changed(current, correction) and cursor.execute(
+                    "SELECT TOP 1 1 FROM dbo.CHANNEL_REPLACEMENTS WHERE assignment_id = ?",
+                    current.assignment_id,
+                ).fetchone() is not None:
+                    raise ValueError(
+                        "The channel range of a switch with recorded replacements cannot be corrected"
+                    )
                 updated = corrected_assignment(current, correction, entry)
                 cursor.execute(
                     """
@@ -2164,7 +2183,7 @@ class SqlRepositories(SqlRunSessions):
                         cli_board_number = ?, board_serial = ?, board_type = ?,
                         selector_output = ?, channel_start = ?, channel_end = ?,
                         extra_port_count = ?, board_firmware_json = ?,
-                        correction_history_json = ?,
+                        correction_history_json = ?, initial_channel_map_json = ?,
                         updated_at_utc = SYSUTCDATETIME()
                     WHERE assignment_id = ? AND removed_at_utc IS NULL
                     """,
@@ -2177,6 +2196,7 @@ class SqlRepositories(SqlRunSessions):
                     updated.extra_port_count,
                     _optional_json(updated.board_firmware),
                     _optional_json(updated.correction_history),
+                    _json(updated.initial_channel_map),
                     updated.assignment_id,
                 )
                 active[updated.assignment_id] = updated

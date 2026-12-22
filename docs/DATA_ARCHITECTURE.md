@@ -76,6 +76,24 @@ in `switch_extras` (current attempt per switch and local port) and out of
 customer channel 37. The run table, CSV/JSON projections and COC do not show
 them; the main window's "Switch Extras..." dialog lists them per switch.
 
+Multi-switch replacements and spares (Stage 3b; user decisions 2026-12-21):
+**D17** a failing customer channel can only move to an extra port of the
+same internal switch; **D18** one designated spare per switch; **D19** they
+are stored on that switch's assignment in local ports (customer channel ->
+local port). `build_switch_replacement_projections` runs the existing
+effective projection once per installed channel-serving switch, in that
+switch's local space (`build_switch_projection`): customer readings become
+local channels, candidates are only that switch's extras, and the result's
+channels are offset back to customer channels in the "Switch replacements"
+dialog (Analyze Replacements on a multi-switch run). The operator remaps
+outside Light Workbench (D16) and ticks what was done; each switch is saved
+as one atomic routing change. Eligibility then treats readings taken through
+a channel's previous local port as predating the replacement
+(`MultiSwitchEligibility.local_routes`), so the unit-level projection and COC
+need a retest of that channel; new readings store the replacement local
+port. The unit-level (customer channel) projection still shows no
+replacement verifications for these units; the per-switch dialog does.
+
 For automatic current-band readback, each new/continued/retested acquisition
 refreshes band evidence. During acquisition, the band is checked once before
 each accepted-measurement save attempt, including retries of the same UUID.

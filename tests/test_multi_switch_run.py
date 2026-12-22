@@ -723,6 +723,170 @@ class SwitchExtrasSnapshotTests(unittest.TestCase):
         self.assertEqual(b2.assignment_id, b2_before.assignment_id)  # corrected in place
 
 
+class SwitchReplacementTests(unittest.TestCase):
+    """Per-switch replacements and spares in local ports (Stage 3b, D17-D19)."""
+
+    def setUp(self):
+        from domain.database_records import MEASUREMENT_ROLE_EXTRA_CANDIDATE
+
+        self.repositories, self.unit, assignments, serials = saved_setup()
+        self.workflow = DatabasePrimaryRunWorkflow(
+            self.repositories, lambda: SimpleNamespace(ready=True)
+        )
+        bands = {board: ("O band", SOURCE_CLI_READBACK) for board in (1, 2, 3, 4)}
+        readings = readings_for({board: CURRENT_O for board in (1, 2, 3, 4)})
+        specs = build_run_switch_specs(assignments, serials, bands, readings, "AT", NOW)
+        context = self.workflow.start_new_run(
+            unit_spec=UnitSpec("19300", "OSX-150-1A-072-9-FA-00B-6F", 72, "OSX-150"),
+            switch_spec=SwitchSpec("ignored", "OSX-150", 72), installed_by="AT",
+            initial_channel_map={c: c for c in range(1, 73)}, tested_by="AT",
+            wavelength_mode="SM", operating_band="O band", application_version="test",
+            measurement_hardware={}, limit_snapshot=LIMITS,
+            part_number_snapshot="OSX-150-1A-072-9-FA-00B-6F", front_panel_channel_count=72,
+            run_switches=specs,
+        )
+        self.run = context.run
+        self.b1 = next(item for item in context.run_switches if item.cli_board_number == 1)
+        self.b2 = next(item for item in context.run_switches if item.cli_board_number == 2)
+        self.minute = 0
+        for channel in range(19, 37):
+            self.write(channel, 3.0 if channel == 20 else .5, self.b2, channel - 18)
+        for local, loss in ((19, .4), (20, .45)):
+            self.write(None, loss, self.b2, local, MEASUREMENT_ROLE_EXTRA_CANDIDATE)
+        self.write(None, .3, self.b1, 21, MEASUREMENT_ROLE_EXTRA_CANDIDATE)
+
+    def write(self, channel, loss, run_switch, local, role=None):
+        from domain.database_records import MEASUREMENT_ROLE_LOGICAL_CHANNEL
+
+        self.minute += 1
+        return self.workflow.measurements.commit(self.workflow.measurements.prepare_measurement(
+            run_id=self.run.run_id, logical_channel=channel,
+            physical_port=channel if channel is not None else local,
+            measurement_role=role or MEASUREMENT_ROLE_LOGICAL_CHANNEL,
+            wavelength_1_nm=1310, wavelength_1_il_db=loss, wavelength_2_nm=1550,
+            wavelength_2_il_db=loss, reference_snapshot={"r": 1}, written_by="AT",
+            written_at_utc=NOW + timedelta(minutes=self.minute),
+            run_switch_id=run_switch.run_switch_id, local_port=local,
+        ))
+
+    def projection_for(self, board):
+        from domain.limit_profiles import LimitProfile
+
+        results = self.workflow.build_switch_replacement_projections(
+            self.run.run_id, LimitProfile.from_mapping(LIMITS)
+        )
+        return next(item for item in results if item[0].cli_board_number == board)
+
+    def record(self, channel, local, spares=()):
+        from application.replacement_persistence_workflow import ReplacementChangeRequest
+
+        return self.workflow.replacements.apply_changes(
+            assignment_id=self.b2.assignment_id, related_run_id=self.run.run_id,
+            replacements=[ReplacementChangeRequest(channel, local, "Failing", "AT")],
+            spares_to_designate=spares, spare_operator="AT",
+            recorded_at_utc=NOW + timedelta(hours=1),
+        )
+
+    def test_serving_switch_map_is_customer_channel_to_local_port(self):
+        routing = self.workflow.replacements.load_assignment(self.b2.assignment_id)
+        self.assertEqual(dict(routing.effective_channel_map), {c: c - 18 for c in range(19, 37)})
+        self.assertEqual(
+            [item.physical_port for item in routing.confirmed_extra_ports], [19, 20]
+        )
+
+    def test_analysis_uses_only_that_switch_and_one_spare(self):
+        _switch, _routing, projection = self.projection_for(2)
+        result = projection.analysis_result
+        self.assertEqual(
+            [(item["logical_channel"], item["current_physical_port"], item["candidate_physical_port"])
+             for item in result["recommendations"]],
+            [(2, 2, 19)],  # local channel 2 = customer 20; b1's better extra is not offered
+        )
+        self.assertEqual([item["physical_port"] for item in result["bottom_spares"]], [20])
+
+    def test_recorded_replacement_moves_the_channel_and_retires_old_readings(self):
+        from application.replacement_persistence_workflow import ReplacementBatchValidationError
+
+        with self.assertRaises(ReplacementBatchValidationError):
+            self.record(20, 21)  # b1's extra port is not one of b2's
+        snapshot = self.record(20, 19, spares=(20,))
+        self.assertEqual(snapshot.effective_channel_map[20], 19)
+        self.assertEqual(snapshot.active_spares, (20,))
+
+        context = self.workflow.load_run(self.run.run_id)
+        eligibility = context.multi_switch_eligibility
+        self.assertEqual(dict(eligibility.local_routes), {20: (19, 2)})
+        self.assertEqual(eligibility.local_port_for(20, 2), 19)
+        self.assertEqual(eligibility.local_port_for(21, 3), 3)
+        self.assertNotIn(20, [item.channel for item in context.snapshot.measurements
+                              if eligibility.allows(self.run.run_id, item)])
+        _switch, _routing, projection = self.projection_for(2)
+        self.assertEqual(
+            [item.state for item in projection.verifications], ["awaiting_retest"]
+        )
+
+        self.minute = 120  # after the replacement was recorded
+        self.write(20, .45, self.b2, 19)  # retest through the new local port
+        context = self.workflow.load_run(self.run.run_id)
+        self.assertIn(20, [item.channel for item in context.snapshot.measurements
+                           if context.multi_switch_eligibility.allows(self.run.run_id, item)])
+        _switch, _routing, projection = self.projection_for(2)
+        self.assertEqual([item.state for item in projection.verifications], ["verified_passing"])
+
+    def test_window_records_ticked_rows_per_switch(self):
+        from unittest.mock import patch
+
+        from PyQt5.QtCore import Qt
+        from PyQt5.QtWidgets import QApplication
+
+        from ilm_app import MainWindow
+        from ui.multi_switch_run_workflow import SwitchReplacementsDialog
+
+        QApplication.instance() or QApplication([])
+        window = MainWindow(database_workflow=self.workflow)
+        self.addCleanup(window.close)
+        window.database_run_context = self.workflow.load_run(self.run.run_id)
+        seen = {}
+
+        def tick_and_save(dialog):
+            sections = {item[0].cli_board_number: item for item in dialog._sections}
+            _switch, _routing, rows, spare_box = sections[2]
+            seen["rows"] = [(channel, current, candidate) for _c, channel, current, candidate in rows]
+            rows[0][0].setCheckState(Qt.Checked)
+            spare_box.setChecked(True)
+            dialog.operator_edit.setText("AT")
+            return 1
+
+        with patch.object(SwitchReplacementsDialog, "exec_", tick_and_save), \
+                patch.object(window, "_apply_database_run_context") as applied:
+            window.show_replacement_analysis()
+        self.assertEqual(seen["rows"], [(20, 2, 19)])
+        routing = self.workflow.replacements.load_assignment(self.b2.assignment_id)
+        self.assertEqual(routing.effective_channel_map[20], 19)
+        self.assertEqual(routing.active_spares, (20,))
+        (replacement,) = routing.replacement_history
+        self.assertEqual(replacement.related_run_id, self.run.run_id)
+        applied.assert_called_once()
+
+    def test_range_of_a_switch_with_replacements_cannot_be_corrected(self):
+        from dataclasses import replace
+
+        self.record(20, 19)
+        self.repositories.finish(
+            self.run.run_id, "complete", datetime.now(timezone.utc) + timedelta(hours=2)
+        )
+        setup = SwitchSetupWorkflow(self.repositories, clock=Clock())
+        state = setup.load(self.unit.unit_id)
+        rows = [
+            replace(row, channel_end=35) if row.cli_board_number == 2
+            else replace(row, channel_start=36) if row.cli_board_number == 3
+            else row
+            for row in state.entries
+        ]
+        with self.assertRaisesRegex(ValueError, "recorded replacements"):
+            setup.save(state, rows, "AT", reason="Range typo")
+
+
 def replace_id(item, run_switch_id):
     from domain.database_records import RunSwitchRecord
 

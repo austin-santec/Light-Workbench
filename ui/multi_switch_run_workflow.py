@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import replace
 from uuid import uuid4
 
-from PyQt5.QtCore import QTimer
+from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -20,6 +20,7 @@ from PyQt5.QtWidgets import (
     QGridLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QTableWidget,
@@ -236,6 +237,142 @@ class SwitchExtrasDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+
+class SwitchReplacementsDialog(QDialog):
+    """Record replacements and spares per channel-serving switch (Stage 3b).
+
+    Each switch is analysed in its own local ports: a failing channel can only
+    move to an extra port of the same switch (D17), and one spare is
+    suggested per switch (D18). The remap itself is done outside Light
+    Workbench (D16); ticking a row records what was done.
+    """
+
+    def __init__(self, results, run_number, default_operator="", parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Switch replacements - Run %d" % run_number)
+        self.setMinimumWidth(720)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(
+            "Remap the switch outside Light Workbench first, then tick what was "
+            "done. Channels are customer channels; ports are that switch's local ports."
+        ))
+        self._sections = []
+        for run_switch, routing, projection in results:
+            self._sections.append(self._add_section(layout, run_switch, routing, projection))
+        if not results:
+            layout.addWidget(QLabel("No installed channel-serving switch was used by this run."))
+        form = QGridLayout()
+        form.addWidget(QLabel("Operator:"), 0, 0)
+        self.operator_edit = QLineEdit(default_operator or "")
+        form.addWidget(self.operator_edit, 0, 1)
+        form.addWidget(QLabel("Reason:"), 1, 0)
+        self.reason_edit = QLineEdit("Recommended replacement")
+        form.addWidget(self.reason_edit, 1, 1)
+        layout.addLayout(form)
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self._accept_if_valid)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _add_section(self, layout, run_switch, routing, projection):
+        start = int(run_switch.channel_start)
+        offset = start - 1
+        result = projection.analysis_result
+        layout.addWidget(QLabel(
+            "<b>b%d · %s</b> - channels %d-%d - %s"
+            % (run_switch.cli_board_number, run_switch.switch_serial, start,
+               int(run_switch.channel_end), result.get("status", ""))
+        ))
+        history = [
+            "ch %d: %d \u2192 %d" % (item.logical_channel, item.previous_physical_port,
+                                     item.replacement_physical_port)
+            for item in routing.replacement_history
+        ]
+        recorded = []
+        if history:
+            recorded.append("Recorded: " + ", ".join(history))
+        if routing.active_spares:
+            recorded.append("Spare: " + ", ".join(str(port) for port in routing.active_spares))
+        if recorded:
+            layout.addWidget(QLabel("; ".join(recorded)))
+        recommendations = list(result.get("recommendations", ()))
+        table = QTableWidget(len(recommendations), 6)
+        table.setHorizontalHeaderLabels(
+            ["Record", "Channel", "Current local", "Replacement local",
+             "Current worst (dB)", "Replacement worst (dB)"]
+        )
+        table.verticalHeader().setVisible(False)
+        table.setEditTriggers(QTableWidget.NoEditTriggers)
+        rows = []
+        for row, item in enumerate(recommendations):
+            check = QTableWidgetItem()
+            check.setCheckState(Qt.Unchecked)
+            check.setFlags(check.flags() | Qt.ItemIsUserCheckable)
+            table.setItem(row, 0, check)
+            values = (
+                str(int(item["logical_channel"]) + offset),
+                str(item["current_physical_port"]),
+                str(item["candidate_physical_port"]),
+                "%.2f" % float(item.get("current_worst_loss_db", 0.0)),
+                "%.2f" % float(item.get("candidate_worst_loss_db", 0.0)),
+            )
+            for column, value in enumerate(values, start=1):
+                table.setItem(row, column, QTableWidgetItem(value))
+            rows.append((check, int(item["logical_channel"]) + offset,
+                         int(item["current_physical_port"]), int(item["candidate_physical_port"])))
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        if recommendations:
+            layout.addWidget(table)
+        else:
+            layout.addWidget(QLabel("No worthwhile replacement for this switch."))
+        spare_box = None
+        spares = list(result.get("bottom_spares", ()))
+        if spares and not routing.active_spares:
+            port = int(spares[0]["physical_port"])
+            spare_box = QCheckBox("Designate local port %d as this switch's spare" % port)
+            spare_box.setProperty("spare_port", port)
+            layout.addWidget(spare_box)
+        return run_switch, routing, rows, spare_box
+
+    def _accept_if_valid(self):
+        if not self.operator_edit.text().strip() or not self.reason_edit.text().strip():
+            QMessageBox.warning(self, "Switch replacements", "Enter an operator and a reason.")
+            return
+        self.accept()
+
+    def selections(self):
+        """``(run_switch, routing, replacement requests, spare ports)`` per ticked switch."""
+
+        from application.replacement_persistence_workflow import ReplacementChangeRequest
+
+        operator = self.operator_edit.text().strip()
+        reason = self.reason_edit.text().strip()
+        chosen = []
+        for run_switch, routing, rows, spare_box in self._sections:
+            requests = [
+                ReplacementChangeRequest(
+                    logical_channel=channel,
+                    replacement_physical_port=candidate,
+                    reason=reason,
+                    replaced_by=operator,
+                    expected_previous_physical_port=current,
+                )
+                for check, channel, current, candidate in rows
+                if check.checkState() == Qt.Checked
+            ]
+            spares = (
+                [int(spare_box.property("spare_port"))]
+                if spare_box is not None and spare_box.isChecked()
+                else []
+            )
+            if requests or spares:
+                chosen.append((run_switch, routing, requests, spares))
+        return chosen
+
+    @property
+    def operator(self) -> str:
+        return self.operator_edit.text().strip()
 
 
 class MultiSwitchRunWorkflowMixin:
@@ -469,6 +606,74 @@ class MultiSwitchRunWorkflowMixin:
         SwitchExtrasDialog(
             context, self.measurement_configuration.opm_wavelengths_nm, self
         ).exec_()
+
+    def show_switch_replacements(self):
+        """Analyse and record replacements per switch of the loaded multi-switch run."""
+
+        from domain.limit_profiles import LimitProfile
+
+        context = self.database_run_context
+        if context is None or not getattr(context, "is_multi_switch", False):
+            QMessageBox.information(
+                self, "Switch replacements", "Load or start a multi-switch run first."
+            )
+            return
+        try:
+            profile = LimitProfile.from_mapping(context.run.limit_snapshot)
+            results = self.database_workflow.build_switch_replacement_projections(
+                context.run.run_id, profile
+            )
+        except Exception as error:
+            QMessageBox.warning(
+                self, "Switch replacements", "The per-switch analysis failed:\n%s" % error
+            )
+            return
+        dialog = SwitchReplacementsDialog(
+            results, context.run.run_number, self._operator_initials(), self
+        )
+        if not dialog.exec_():
+            return
+        saved = []
+        for run_switch, routing, requests, spares in dialog.selections():
+            try:
+                self.database_workflow.replacements.apply_changes(
+                    assignment_id=routing.assignment_id,
+                    related_run_id=context.run.run_id,
+                    replacements=requests,
+                    spares_to_designate=spares,
+                    spare_operator=dialog.operator,
+                )
+            except ValueError as error:
+                QMessageBox.critical(
+                    self, "Switch replacements",
+                    "Nothing more was saved for b%d:\n%s%s" % (
+                        run_switch.cli_board_number,
+                        getattr(error, "operator_message", error),
+                        ("\n\nAlready saved: " + ", ".join(saved)) if saved else "",
+                    ),
+                )
+                break
+            saved.append("b%d" % run_switch.cli_board_number)
+            self._record_support(
+                SupportEventCategory.PERSISTENCE,
+                "replacement.switch_records_saved",
+                run_id=context.run.run_id,
+                assignment_id=routing.assignment_id,
+                cli_board_number=run_switch.cli_board_number,
+                replacement_request_count=len(requests),
+                spare_designation_count=len(spares),
+                replacement_save_plan="; ".join(
+                    "%d>%d" % (item.logical_channel, item.replacement_physical_port)
+                    for item in requests
+                )[:500],
+                status="success",
+            )
+        if saved:
+            refreshed = self.database_workflow.refresh(context.run.run_id)
+            self._apply_database_run_context(refreshed, update_setup=False)
+            self.statusBar().showMessage(
+                "Switch replacement records saved for %s." % ", ".join(saved)
+            )
 
     def _refresh_switch_extras_view(self):
         context = self.database_run_context

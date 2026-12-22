@@ -18,6 +18,7 @@ from domain.database_records import (
     SwitchSetupChangeRecord,
     SwitchSetupChangeSpec,
     corrected_assignment,
+    range_changed,
     correction_history_entry,
     validate_active_switch_set,
     validate_measurement_run_switch,
@@ -847,6 +848,12 @@ class InMemoryRepositories(MemoryRunSessions):
             )
             return self.append_attempt(spec.with_attempt_number(attempt_number))
 
+    def _run_covers_assignment(self, run, assignment_id) -> bool:
+        return run.assignment_id == int(assignment_id) or any(
+            item.run_id == run.run_id and item.assignment_id == int(assignment_id)
+            for item in self.run_switches.values()
+        )
+
     @staticmethod
     def _attempt_identity(item) -> tuple:
         if item.measurement_role == MEASUREMENT_ROLE_LOGICAL_CHANNEL:
@@ -985,6 +992,13 @@ class InMemoryRepositories(MemoryRunSessions):
                         raise ValueError(
                             "A reason is required to correct a switch used by earlier runs"
                         )
+                    if range_changed(current, correction) and any(
+                        item.assignment_id == current.assignment_id
+                        for item in self.replacements.values()
+                    ):
+                        raise ValueError(
+                            "The channel range of a switch with recorded replacements cannot be corrected"
+                        )
                     updated = corrected_assignment(current, correction, entry)
                     self.assignments[updated.assignment_id] = updated
                     active[updated.assignment_id] = updated
@@ -1120,7 +1134,7 @@ class InMemoryRepositories(MemoryRunSessions):
                 )
             if spec.related_run_id is not None:
                 run = self.runs.get(spec.related_run_id)
-                if run is None or run.assignment_id != spec.assignment_id:
+                if run is None or not self._run_covers_assignment(run, spec.assignment_id):
                     raise ValueError("Related run does not belong to this assignment")
             if spec.source_recommendation_id is not None:
                 recommendation = self.replacement_analysis_recommendations.get(
@@ -1130,7 +1144,7 @@ class InMemoryRepositories(MemoryRunSessions):
                     raise ValueError("Source replacement recommendation does not exist")
                 analysis = self.replacement_analyses[recommendation.analysis_id]
                 source_run = self.runs.get(analysis.run_id)
-                if source_run is None or source_run.assignment_id != spec.assignment_id:
+                if source_run is None or not self._run_covers_assignment(source_run, spec.assignment_id):
                     raise ValueError(
                         "Source replacement recommendation belongs to another assignment"
                     )
@@ -1493,11 +1507,12 @@ class InMemoryRepositories(MemoryRunSessions):
     ) -> tuple[ConfirmedExtraPortRecord, ...]:
         with self._lock:
             self._routing_context(assignment_id)
+            # Mirrors vw_ConfirmedExtraPorts (0011): a switch extra belongs to
+            # its run switch's assignment, in that switch's local ports.
             eligible_runs = {
                 run.run_id: run
                 for run in self.runs.values()
-                if run.assignment_id == int(assignment_id)
-                and run.analysis_status not in {"excluded", "superseded"}
+                if run.analysis_status not in {"excluded", "superseded"}
             }
             latest: dict[int, MeasurementRecord] = {}
             for measurement in self.measurements.values():
@@ -1507,9 +1522,20 @@ class InMemoryRepositories(MemoryRunSessions):
                     or measurement.measurement_role
                     != MEASUREMENT_ROLE_EXTRA_CANDIDATE
                     or run.front_panel_channel_count is None
-                    or int(measurement.physical_port)
-                    <= int(run.front_panel_channel_count)
                 ):
+                    continue
+                if measurement.run_switch_id is not None:
+                    run_switch = self.run_switches.get(int(measurement.run_switch_id))
+                    if (
+                        run_switch is None
+                        or run_switch.assignment_id != int(assignment_id)
+                        or int(measurement.local_port)
+                        <= int(run_switch.channel_end) - int(run_switch.channel_start) + 1
+                    ):
+                        continue
+                elif run.assignment_id != int(assignment_id) or int(
+                    measurement.physical_port
+                ) <= int(run.front_panel_channel_count):
                     continue
                 port = int(measurement.physical_port)
                 prior = latest.get(port)
@@ -1657,7 +1683,7 @@ class InMemoryRepositories(MemoryRunSessions):
             ) != REPLACEMENT_ANALYSIS_RULES_VERSION:
                 raise ValueError("Source replacement recommendation is stale: analysis rules changed")
             source_run = self.runs.get(analysis.run_id)
-            if source_run is None or source_run.assignment_id != spec.assignment_id:
+            if source_run is None or not self._run_covers_assignment(source_run, spec.assignment_id):
                 raise ValueError("Source replacement recommendation belongs to another assignment")
             try:
                 self._validate_analysis_source_snapshot(

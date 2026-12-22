@@ -132,8 +132,9 @@ cancellation, final preflight and an in-memory run creation retaining the saved
 firmware snapshot and current-band write guard. These tests do not qualify real
 network, USB/VISA or SQL execution.
 
-Before deployment, apply migrations 0008, 0009 and 0010 to the target database using the
-normal administrator workflow; do not edit migrations 0001-0009. Migration 0010
+Before deployment, apply migrations 0008-0011 to the target database using the
+normal administrator workflow; do not edit migrations 0001-0010. Migration 0011
+only redefines the `vw_ConfirmedExtraPorts` view. Migration 0010
 replaces the extra-attempt unique index with a no-switch variant plus a
 per-switch index and adds one CHECK; it alters no data. Migration 0009
 is additive (new nullable columns, a `single` default for existing assignments,

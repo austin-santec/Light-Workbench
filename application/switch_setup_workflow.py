@@ -20,6 +20,7 @@ from datetime import datetime
 from domain.database_records import (
     CORRECTION_KIND_BOARD_REPLACED,
     CORRECTION_KIND_CORRECTION,
+    SWITCH_ROLE_CHANNEL_SERVING,
     SWITCH_ROLE_SINGLE,
     AssignmentCorrectionSpec,
     AssignmentRecord,
@@ -29,6 +30,7 @@ from domain.database_records import (
     SwitchSetupChangeRecord,
     SwitchSetupChangeSpec,
     SwitchSpec,
+    serving_channel_map,
     utc_now,
 )
 from domain.switch_boards import SwitchBoardScanResult
@@ -364,7 +366,11 @@ class SwitchSetupWorkflow:
                     switch_id=switch.switch_id,
                     installed_at_utc=changed_at,
                     installed_by=operator,
-                    initial_channel_map={},
+                    initial_channel_map=(
+                        serving_channel_map(row.channel_start, row.channel_end)
+                        if row.role.value == SWITCH_ROLE_CHANNEL_SERVING
+                        else {}
+                    ),
                     switch_role=row.role.value,
                     channel_start=row.channel_start,
                     channel_end=row.channel_end,
@@ -450,9 +456,15 @@ class SwitchSetupWorkflow:
 def _correction_changes(current: AssignmentRecord, correction: AssignmentCorrectionSpec) -> bool:
     if any(getattr(current, name) != value for name, value in correction.values().items()):
         return True
-    return correction.board_firmware is not None and dict(correction.board_firmware) != dict(
-        current.board_firmware or {}
-    )
+    return correction.board_firmware is not None and _firmware_identity(
+        correction.board_firmware
+    ) != _firmware_identity(current.board_firmware)
+
+
+def _firmware_identity(firmware) -> dict:
+    """Firmware details without the query time, which differs on every scan."""
+
+    return {key: value for key, value in (firmware or {}).items() if key != "queried_at_utc"}
 
 
 __all__ = [

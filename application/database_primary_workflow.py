@@ -37,6 +37,7 @@ from domain.unit_switch_assignments import (
     AssignmentChangeRequiredError,
 )
 from domain.database_records import (
+    SWITCH_ROLE_CHANNEL_SERVING,
     SWITCH_ROLE_MAIN_SELECTOR,
     MeasurementRecord,
     MeasurementWriteSpec,
@@ -49,7 +50,11 @@ from domain.effective_replacement_analysis import (
     build_effective_replacement_projection,
 )
 from domain.limit_profiles import LimitProfile
-from domain.multi_switch_run import build_multi_switch_eligibility
+from domain.multi_switch_run import (
+    build_multi_switch_eligibility,
+    build_switch_projection,
+    replaced_local_routes,
+)
 from domain.run_sessions import RunSessionCheckpoint, RunSessionRecord
 from infrastructure.database.load_metrics import (
     DatabaseLoadMetrics,
@@ -574,8 +579,69 @@ class DatabasePrimaryRunWorkflow:
             main_assignment,
             attestations,
             active_assignments,
+            local_routes=replaced_local_routes(self.serving_routings(unit_id, active_assignments)),
+            histories=histories,
         )
         return all_runs, histories, eligibility
+
+    def serving_routings(self, unit_id: int, active_assignments=None) -> dict:
+        """Routing snapshot of each active channel-serving switch of the unit."""
+
+        active = (
+            active_assignments
+            if active_assignments is not None
+            else self.repositories.active_for_unit(int(unit_id))
+        )
+        return {
+            item.assignment_id: self.replacements.load_assignment(item.assignment_id)
+            for item in active
+            if item.switch_role == SWITCH_ROLE_CHANNEL_SERVING
+        }
+
+    def build_switch_replacement_projections(self, run_id: int, profile) -> tuple:
+        """Per-switch replacement analysis of a multi-switch run (Stage 3b).
+
+        Returns ``(run_switch, routing, projection)`` per channel-serving switch
+        of the run that is still installed. Channels and ports in each
+        projection are that switch's local numbers (D17-D19).
+        """
+
+        with self._read_session():
+            run = self.repositories.get(int(run_id))
+            if run is None:
+                raise ValueError("Run was not found")
+            run_switches = tuple(self.repositories.run_switches_for_run(run.run_id))
+            if not run_switches:
+                raise ValueError("This run has no switch records.")
+            main = self.repositories.get_assignment(run.assignment_id)
+            active = tuple(self.repositories.active_for_unit(main.unit_id))
+            runs, histories = self._load_assignment_measurements(run.assignment_id)
+            runs, histories, eligibility = self.multi_switch_scope(
+                main.unit_id, main, run_switches, runs, histories, active_assignments=active
+            )
+            by_run = {}
+            for item in self.repositories.run_switches_for_runs(tuple(r.run_id for r in runs)):
+                by_run.setdefault(item.run_id, []).append(item)
+            active_ids = {item.assignment_id for item in active}
+            routings = self.serving_routings(main.unit_id, active)
+        results = []
+        for run_switch in sorted(run_switches, key=lambda item: item.cli_board_number):
+            if (
+                run_switch.switch_role != SWITCH_ROLE_CHANNEL_SERVING
+                or run_switch.assignment_id not in active_ids
+            ):
+                continue
+            routing = routings[run_switch.assignment_id]
+            results.append(
+                (
+                    run_switch,
+                    routing,
+                    build_switch_projection(
+                        run, run_switch, runs, histories, by_run, eligibility, routing, profile
+                    ),
+                )
+            )
+        return tuple(results)
 
     @staticmethod
     def _build_replacement_projection(

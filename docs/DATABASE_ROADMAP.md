@@ -20,7 +20,10 @@ both repository backends and tests are implemented and SQL-verified on
 `LWBTestDB_Integration` only. Applying 0009 to `LWBTestDB` or deployment targets,
 and the Switch Setup, run-start and COC slices, remain open. Migration 0010
 (2026-12-21, index/constraint only) makes multi-switch extra attempts unique
-per switch; SQL-verified on `LWBTestDB_Integration` only.
+per switch; SQL-verified on `LWBTestDB_Integration` only. Migration 0011
+(2026-12-21, view only) lists multi-switch extras under their switch's
+assignment so replacements and spares can be recorded per switch (Stage 3b);
+SQL-verified on `LWBTestDB_Integration` only.
 
 Previous extension (2026-12-01): migration 0008 adds nullable
 `SWITCHES.cli_firmware_json` for latest successful OSX-150 fw observations.
