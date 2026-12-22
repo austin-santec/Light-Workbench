@@ -286,6 +286,9 @@ class SwitchBandWorkflowMixin:
     def _band_verification_failed(self, error):
         self._band_issue = error
         self._discard_band_reading()
+        if getattr(self, "_multi_switch_active_run", False):
+            # Per-switch failure: the single-switch band state is not involved.
+            return
         controller = self.switch_band_controller
         if error.actual and controller.state:
             controller.state = replace(controller.state, current_band=band_value(error.actual))
@@ -297,6 +300,9 @@ class SwitchBandWorkflowMixin:
     def _resolve_failed_band_run(self):
         error, self._band_issue = self._band_issue, None
         if error is None:
+            return
+        if getattr(self, "_multi_switch_active_run", False):
+            self._multi_switch_band_failed(error)
             return
         if error.actual is None:
             QMessageBox.warning(

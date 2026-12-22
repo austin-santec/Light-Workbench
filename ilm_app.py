@@ -237,6 +237,8 @@ from ui.switch_band import SwitchBandPanel
 from ui.switch_band_workflow import SwitchBandWorkflowMixin
 from ui.switch_firmware import SwitchFirmwareWorkflowMixin
 from ui.switch_setup_workflow import SwitchSetupWorkflowMixin
+from domain.multi_switch_run import run_switch_for_port
+from ui.multi_switch_run_workflow import MultiSwitchRunWorkflowMixin
 from ui.idle_live_workflow import IdleLiveWorkflowMixin
 from ui.reading_table import ReadingTablePresenter, ReadingTableRow
 from application.idle_live import IDLE_LIVE_OWNER
@@ -870,6 +872,7 @@ class MainWindow(
     SwitchFirmwareWorkflowMixin,
     SwitchBandWorkflowMixin,
     SwitchSetupWorkflowMixin,
+    MultiSwitchRunWorkflowMixin,
     QMainWindow,
 ):
     reference_values_changed = pyqtSignal(float, float)
@@ -989,6 +992,7 @@ class MainWindow(
         self._init_band_workflow()
         self._init_firmware_workflow()
         self._init_switch_setup_workflow()
+        self._init_multi_switch_run_workflow()
         self.hardware_connection_manager.device_status_changed.connect(
             self._hardware_device_status_changed
         )
@@ -6821,12 +6825,22 @@ class MainWindow(
             "continue" if retest else run_mode
         )
 
-        if not self._band_start_gate(channels, retest):
-            self._hardware_start_waiting = self._pending_band_start is not None
-            return
-        if not self._firmware_start_gate(channels, retest):
-            self._hardware_start_waiting = self._pending_firmware_start is not None
-            return
+        # Multi-board units with a saved Switch Setup read band per switch; the
+        # single-switch band and firmware gates would only hit the Stage 1
+        # multi-board refusals.
+        multi_switch_setup = self._multi_switch_setup_for_start()
+        self._multi_switch_active_run = False
+        if multi_switch_setup is not None:
+            if not self._multi_switch_start_gate(channels, retest, multi_switch_setup):
+                self._hardware_start_waiting = self._multi_switch_pending_start is not None
+                return
+        else:
+            if not self._band_start_gate(channels, retest):
+                self._hardware_start_waiting = self._pending_band_start is not None
+                return
+            if not self._firmware_start_gate(channels, retest):
+                self._hardware_start_waiting = self._pending_firmware_start is not None
+                return
         # Hardware/reference state may have changed while asynchronous work ran.
         result = self._run_start_preflight(
             require_station_number=self.database_workflow is not None and run_mode == "new" and not retest
@@ -6834,12 +6848,24 @@ class MainWindow(
         if not (result.is_valid_for_admin if self.admin_session.is_active else result.is_valid_for_normal_operator):
             self._show_preflight_blocked(result)
             return
-        band_preparation = self._prepare_band_run(run_mode, retest, channels)
+        if multi_switch_setup is not None:
+            band_preparation = self._prepare_multi_switch_run(
+                run_mode, retest, channels, multi_switch_setup
+            )
+        else:
+            band_preparation = self._prepare_band_run(run_mode, retest, channels)
         if band_preparation is None:
             return
         if band_preparation != (run_mode, retest):
             self._hardware_start_intent = None
-            self._band_start_fresh = True
+            if multi_switch_setup is not None:
+                # Keep the confirmed snapshots: only the run mode changed.
+                prepared = (self._multi_switch_run_switches, self._multi_switch_expectations)
+                self._multi_switch_band_fresh = True
+                self._multi_switch_readings = None
+                self._multi_switch_prepared_new_run = prepared
+            else:
+                self._band_start_fresh = True
             return self._start_hardware(channels, False, run_mode_override="new")
         selected_extra_only = self._is_extra_only_channel_mode()
         purpose = str(self.hardware_run_purpose.currentData() or "production")
@@ -6959,6 +6985,9 @@ class MainWindow(
                     ),
                     "run_purpose": purpose,
                 }
+                if self._multi_switch_active_run:
+                    database_run_args["run_switches"] = self._multi_switch_run_switches
+                    database_run_args["operating_band"] = self._multi_switch_operating_band()
                 try:
                     context = self.database_workflow.start_new_run(
                         **database_run_args
@@ -7364,6 +7393,9 @@ class MainWindow(
             expected_operating_band=(
                 self.run_data.metadata.get("Operating band")
                 if self._active_band_readback else None
+            ),
+            expected_switch_bands=(
+                self._multi_switch_expectations if self._multi_switch_active_run else ()
             ),
             meter=meter,
             switch=switch,
@@ -8779,6 +8811,18 @@ class MainWindow(
                         "Take a new reading using the current mapping."
                         % (channel, physical_port, expected_physical_port)
                     )
+            run_switch_id = local_port = None
+            if self.database_run_context.is_multi_switch and not is_extra_candidate:
+                owner = run_switch_for_port(
+                    self.database_run_context.run_switches, physical_port
+                )
+                if owner is None:
+                    raise ValueError(
+                        "Channel %s (port %s) is not served by any switch of this run."
+                        % (channel, physical_port)
+                    )
+                run_switch_id = owner.run_switch_id
+                local_port = owner.local_port_for(physical_port)
             if self.database_pending_measurement is None:
                 self.database_pending_measurement = (
                     self.database_workflow.measurements.prepare_measurement(
@@ -8804,6 +8848,8 @@ class MainWindow(
                             or self.run_data.metadata.get("Tested by", "")
                         ),
                         measurement_uuid=token.measurement_uuid,
+                        run_switch_id=run_switch_id,
+                        local_port=local_port,
                     )
                 )
             self._last_measurement_acknowledgement = None

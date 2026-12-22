@@ -100,11 +100,14 @@ class MeasurementWorker(QObject):
         persistence_run_id: int | None = None,
         effective_channel_map: Mapping[int, int] | None = None,
         expected_operating_band: str | None = None,
+        expected_switch_bands: Sequence | None = None,
     ):
         super().__init__()
         self.power_meter = power_meter
         self.switch = switch
         self.expected_operating_band = expected_operating_band
+        # Multi-switch runs: per-switch save-time checks (SwitchBandExpectation).
+        self.expected_switch_bands = tuple(expected_switch_bands or ())
         self.hardware_session = OpticalTestSession(power_meter, switch=switch)
         self.channels = list(channels) if channels is not None else None
         self.reference_powers = dict(reference_powers)
@@ -898,7 +901,7 @@ class MeasurementWorker(QObject):
                         reading_state="accepted_pending_persistence",
                         status="success",
                     )
-                    self._verify_run_band()
+                    self._verify_run_band(decision.token.physical_port)
                     self.persistence_requested.emit(decision)
                     if self._wait_for_persistence_ack(decision.token):
                         if emit_progress:
@@ -954,7 +957,7 @@ class MeasurementWorker(QObject):
                         status="rejected",
                     )
                     continue
-                self._verify_run_band()
+                self._verify_run_band(physical_port)
                 self._record(
                     SupportEventCategory.OPERATOR,
                     "measurement.write_requested",
@@ -988,7 +991,34 @@ class MeasurementWorker(QObject):
                 status="requested",
             )
 
-    def _verify_run_band(self):
+    def _band_checks_enabled(self) -> bool:
+        return self.expected_operating_band is not None or bool(self.expected_switch_bands)
+
+    def _verify_run_band(self, physical_port=None):
+        if self.expected_switch_bands:
+            # Only the owning switch is checked, when it supports readback.
+            expectation = next(
+                (
+                    item
+                    for item in self.expected_switch_bands
+                    if physical_port is not None and item.serves(physical_port)
+                ),
+                None,
+            )
+            if expectation is None:
+                return
+            label = "%s on b%d" % (expectation.band, expectation.cli_board_number)
+            try:
+                actual = band_name(
+                    self.switch.read_board_current_band(expectation.cli_board_number)
+                )
+            except Exception as error:
+                raise BandVerificationError(label, None, str(error)) from error
+            if actual != expectation.band:
+                raise BandVerificationError(
+                    label, "%s on b%d" % (actual, expectation.cli_board_number)
+                )
+            return
         if self.expected_operating_band is None:
             return
         try:
@@ -1015,7 +1045,7 @@ class MeasurementWorker(QObject):
         while True:
             decision = self._wait_for_read_or_write()
             if (
-                self.expected_operating_band is not None
+                self._band_checks_enabled()
                 and isinstance(decision, ProvisionalMeasurement)
                 and decision.token == token
                 and self._provisional_is_writeable(
@@ -1024,7 +1054,7 @@ class MeasurementWorker(QObject):
             ):
                 # A database retry must recheck the band before another commit
                 # attempt, while retaining the same sample/UUID.
-                self._verify_run_band()
+                self._verify_run_band(token.physical_port)
                 self.persistence_requested.emit(decision)
                 continue
             if not isinstance(decision, MeasurementPersistenceAcknowledgement):

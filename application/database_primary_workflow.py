@@ -37,6 +37,7 @@ from domain.unit_switch_assignments import (
     AssignmentChangeRequiredError,
 )
 from domain.database_records import (
+    SWITCH_ROLE_MAIN_SELECTOR,
     MeasurementRecord,
     MeasurementWriteSpec,
     RunRecord,
@@ -75,10 +76,20 @@ class DatabaseRunContext:
     load_operation_id: str = ""
     load_summary: DatabaseLoadSummary | None = None
     timing_sessions: tuple[RunSessionRecord, ...] = ()
+    # Multi-switch runs: the switch snapshots (IL_RUN_SWITCHES); empty otherwise.
+    run_switches: tuple = ()
 
     @property
     def run(self) -> RunRecord:
         return self.snapshot.run
+
+    @property
+    def is_multi_switch(self) -> bool:
+        return bool(self.run_switches)
+
+
+class MultiSwitchSetupRequiredError(ValueError):
+    """A multi-switch unit's run needs a confirmed switch setup and bands."""
 
 
 class DatabasePrimaryRunWorkflow:
@@ -148,6 +159,7 @@ class DatabasePrimaryRunWorkflow:
         started_at_utc: datetime | None = None,
         switch_replacement_reason: str | None = None,
         allow_new_hardware_pairing: bool = False,
+        run_switches: tuple = (),
     ) -> DatabaseRunContext:
         readiness = self.check_ready()
         if not getattr(readiness, "ready", False):
@@ -165,6 +177,32 @@ class DatabasePrimaryRunWorkflow:
         )
         measurement_hardware["switch"] = switch_hardware
         started = started_at_utc or utc_now()
+        existing_unit = self.repositories.get_by_main_board_serial(unit_spec.main_board_serial)
+        existing_primary = (
+            self.repositories.get_active(existing_unit.unit_id)
+            if existing_unit is not None
+            else None
+        )
+        multi_switch_unit = (
+            existing_primary is not None
+            and existing_primary.switch_role == SWITCH_ROLE_MAIN_SELECTOR
+        )
+        if run_switches or multi_switch_unit:
+            return self._start_multi_switch_run(
+                unit_spec=unit_spec,
+                run_switches=tuple(run_switches),
+                tested_by=tested_by,
+                wavelength_mode=wavelength_mode,
+                operating_band=operating_band,
+                application_version=application_version,
+                measurement_hardware=measurement_hardware,
+                limit_snapshot=limit_snapshot,
+                part_number_snapshot=part_number_snapshot,
+                front_panel_channel_count=front_panel_channel_count,
+                station_number=station_number,
+                run_purpose=run_purpose,
+                started_at_utc=started,
+            )
         pairing_conflict = self.assignments.requires_new_pairing(
             unit_spec, switch_spec
         )
@@ -258,6 +296,44 @@ class DatabasePrimaryRunWorkflow:
             started_at_utc=started,
         )
         return self._context(run, assignment)
+
+    def _start_multi_switch_run(self, *, unit_spec, run_switches, **run_fields) -> DatabaseRunContext:
+        """Anchor a multi-switch run on the main selector with switch snapshots.
+
+        The physical "Switch serial" entered for single-switch runs is not
+        used: the saved Switch Setup defines the installed switches, and no
+        assignment is created or replaced here.
+        """
+        if not run_switches:
+            raise MultiSwitchSetupRequiredError(
+                "This unit has a multi-switch setup. Confirm the switch setup and "
+                "per-switch bands to start a run."
+            )
+        unit = self.repositories.get_or_create(unit_spec)
+        primary = self.repositories.get_active(unit.unit_id)
+        main = next(
+            item for item in run_switches if item.switch_role == SWITCH_ROLE_MAIN_SELECTOR
+        )
+        if (
+            primary is None
+            or primary.switch_role != SWITCH_ROLE_MAIN_SELECTOR
+            or primary.assignment_id != main.assignment_id
+        ):
+            raise MultiSwitchSetupRequiredError(
+                "The unit's switch setup changed. Reopen Switch Setup, then start the run again."
+            )
+        switch = self.repositories.get_switch(primary.switch_id)
+        spec = replace(
+            self.lifecycle.prepare_start_spec(**run_fields).with_assignment_id(
+                primary.assignment_id
+            ),
+            run_switches=run_switches,
+        )
+        run = self.repositories.create_next(spec)
+        return self._context(
+            run,
+            UnitSwitchAssignmentResult(unit, switch, primary, AssignmentResolution.REUSED),
+        )
 
     def load_for_unit(
         self, main_board_serial: str, run_number: int
@@ -551,6 +627,8 @@ class DatabasePrimaryRunWorkflow:
                 latest_analysis = analysis_history[0] if analysis_history else None
             with self._stage(load_metrics, "timing_sessions"):
                 timing_sessions = self.repositories.test_sessions_for_runs((run.run_id,))
+            run_switches_reader = getattr(self.repositories, "run_switches_for_run", None)
+            run_switches = tuple(run_switches_reader(run.run_id)) if run_switches_reader else ()
         context = DatabaseRunContext(
             unit=unit,
             switch=switch,
@@ -563,6 +641,7 @@ class DatabasePrimaryRunWorkflow:
             unit_run_index=unit_run_index,
             assignment_run_snapshots=assignment_snapshots,
             timing_sessions=timing_sessions,
+            run_switches=run_switches,
         )
         if load_metrics is not None:
             load_metrics.set_count(

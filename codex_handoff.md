@@ -201,6 +201,50 @@ observations. [TESTING_AND_RELEASE](docs/TESTING_AND_RELEASE.md) owns procedures
 
 ## Recent Implementation Records
 
+### 2026-12-21 — Multi-switch Stage 2c: run start, per-switch bands and snapshots (committed on `multi-switch-handling`)
+
+- **Approval/status:** "Commit and start 2c" (user, 2026-12-21).
+  **Implemented / Automated Verified (fakes, in-memory repositories, offscreen
+  widgets) / Hardware and manual verification pending.**
+- **Change:**
+  - [hardware/santec_band.py](hardware/santec_band.py),
+    [hardware/optical_switch.py](hardware/optical_switch.py),
+    [application/hardware_connection.py](application/hardware_connection.py):
+    board-prefixed band reads (`b<N> readreg ...`, captured form), MEMSx-only
+    `get_board_band_states` / `read_board_current_band`, manager
+    `request_switch_board_bands` -> `switch_board_bands_finished`.
+  - [domain/multi_switch_run.py](domain/multi_switch_run.py): band resolution
+    (readback / confirmed boot default / manual; unavailable is never treated
+    as default-only), `RunSwitchSpec` snapshots, O/C/Mixed summary, save-time
+    expectations, continuation conflicts, port -> switch lookup.
+  - [application/database_primary_workflow.py](application/database_primary_workflow.py):
+    multi-switch run start anchored on the main selector; `run_switches` on
+    `DatabaseRunContext`.
+  - [application/measurement_worker.py](application/measurement_worker.py),
+    `run_controller.py`, `run_start.py`: `expected_switch_bands`; before each
+    save only the owning switch is re-read, and only if it supports readback.
+  - [ui/multi_switch_run_workflow.py](ui/multi_switch_run_workflow.py),
+    [ilm_app.py](ilm_app.py), [ui/switch_band_workflow.py](ui/switch_band_workflow.py):
+    for units with a saved Switch Setup the single-switch band/firmware gates
+    are bypassed; "Switch setup unchanged?" once per switch connection (Edit...
+    opens Switch Setup); background band read of the serving switches; ONE
+    dialog for default-only and unavailable switches; measurements carry
+    `run_switch_id`/`local_port`; per-switch band failures show their own message.
+- **Decisions made in this slice (for review):** no separate "Refresh Bands"
+  control: bands are re-read at every start/continue/retest. Band changes on
+  multi-switch units are not offered (no `writereg` capture).
+- **Checks:** `tests.test_multi_switch_run` 14 OK; full
+  `python -B -m unittest discover -s tests` 1156 OK, 16 skipped (opt-in SQL);
+  SQL on `LWBTestDB_Integration` (`test_database_migrations`,
+  `test_database_maintenance`, `test_database_repositories`) 36 OK. The new
+  workflow path itself was exercised on the in-memory backend only.
+- **Blocking gap:** multi-board routing (D8) is not implemented, and
+  `set_physical_port` still refuses multi-board units, so a multi-switch run
+  starts and records its snapshots but stops at the first route. Needs a
+  decision and captured `mot.gotoch` / `bN writereg mems.ch` replies.
+- **Not verified:** no hardware run; the start dialogs were not exercised
+  manually; 0009 is still not applied to `LWBTestDB`.
+
 ### 2026-12-21 — Multi-switch Stage 2b: Switch Setup dialog, board scan and attestation (committed on `multi-switch-handling`)
 
 - **Approval/status:** "Commit and start 2b" (user, 2026-12-21).

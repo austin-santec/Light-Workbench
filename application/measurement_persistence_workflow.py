@@ -36,6 +36,8 @@ class MeasurementPersistenceWorkflow:
         measurement_role: str = MEASUREMENT_ROLE_LOGICAL_CHANNEL,
         measurement_uuid: UUID | None = None,
         written_at_utc: datetime | None = None,
+        run_switch_id: int | None = None,
+        local_port: int | None = None,
     ) -> MeasurementWriteSpec:
         """Create the immutable pending value retained across commit retries."""
         return MeasurementWriteSpec(
@@ -51,6 +53,8 @@ class MeasurementPersistenceWorkflow:
             written_by=written_by,
             physical_port=physical_port,
             measurement_role=measurement_role,
+            run_switch_id=run_switch_id,
+            local_port=local_port,
         )
 
     def commit(

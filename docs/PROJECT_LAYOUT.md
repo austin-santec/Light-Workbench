@@ -28,6 +28,9 @@ schema: migration 0009.
 Switch Setup load/compare/save: `application/switch_setup_workflow.py`; dialog:
 `ui/switch_setup_dialog.py`; main-window button and async board scan:
 `ui/switch_setup_workflow.py` (mixin).
+Multi-switch run start (per-switch band evidence, run-switch snapshots, band
+summary, save-time expectations): `domain/multi_switch_run.py`; main-window
+start gate and band dialog: `ui/multi_switch_run_workflow.py`.
 `domain/switch_metadata.py` models independent band/fw outcomes from a single
 operation. The optical-switch adapter shares one fresh IP within that operation;
 the manager and existing band/firmware controllers coordinate its request IDs.

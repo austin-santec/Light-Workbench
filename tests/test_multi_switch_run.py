@@ -1,0 +1,343 @@
+"""Multi-switch run start: per-switch bands, snapshots and save checks (Stage 2c)."""
+
+import os
+import unittest
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from application.database_primary_workflow import (
+    DatabasePrimaryRunWorkflow,
+    MultiSwitchSetupRequiredError,
+)
+from application.measurement_worker import MeasurementWorker
+from application.switch_setup_workflow import SwitchSetupWorkflow
+from domain.database_records import SwitchSpec, UnitSpec
+from domain.multi_switch_run import (
+    SOURCE_CLI_READBACK,
+    SOURCE_CONFIRMED_BOOT,
+    SOURCE_MANUAL,
+    SwitchBandExpectation,
+    SwitchBandReading,
+    band_expectations,
+    boards_for_channels,
+    build_run_switch_specs,
+    continuation_conflicts,
+    resolve_switch_band,
+    run_band_summary,
+    run_switch_for_port,
+)
+from domain.switch_band import BandConnectionError, BandVerificationError, SwitchBandState
+from domain.switch_boards import parse_switch_boards
+from hardware.optical_switch import SantecOpticalSwitch
+from hardware.santec_band import SantecBandClient
+from infrastructure.database.memory_repositories import InMemoryRepositories
+from tests.test_switch_band import BandSocket
+from tests.test_switch_boards import CAPTURED_REPLY, boards_client
+from tests.test_switch_setup_workflow import Clock, captured_scan, filled_rows, seeded_placeholder_unit
+
+NOW = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
+CURRENT_O = SwitchBandState("current_and_default", 0, 0, "192.0.2.15")
+CURRENT_C = SwitchBandState("current_and_default", 0, 1, "192.0.2.15")
+DEFAULT_ONLY_O = SwitchBandState("default_only", 0, address="192.0.2.15")
+
+
+def saved_setup():
+    """A 72-channel unit with b0 main selector and b1-b4 serving 18 channels each."""
+    repositories, unit, _placeholder = seeded_placeholder_unit()
+    workflow = SwitchSetupWorkflow(repositories, clock=Clock())
+    workflow.save(workflow.load(unit.unit_id), filled_rows(captured_scan()), "AT")
+    assignments = repositories.active_for_unit(unit.unit_id)
+    serials = {
+        item.assignment_id: repositories.get_switch(item.switch_id).switch_serial
+        for item in assignments
+    }
+    return repositories, unit, assignments, serials
+
+
+def readings_for(states):
+    return {
+        board: (
+            SwitchBandReading(board, error=value)
+            if isinstance(value, str)
+            else SwitchBandReading(board, state=value)
+        )
+        for board, value in states.items()
+    }
+
+
+class BoardBandClientTests(unittest.TestCase):
+    def test_board_prefixed_reads_match_the_capture(self):
+        sockets = [
+            BandSocket(b"Error: Invalid register address\r\n\x03\xfb\xff\x04"),
+            BandSocket(b"b1 readreg mems.band\r\n0\r\n"),
+        ]
+        client = SantecBandClient(socket_factory=MagicMock(side_effect=sockets))
+        state = client.detect("192.0.2.15", 1)
+        self.assertEqual(state.capability, "default_only")
+        self.assertEqual(state.default_band, 0)
+        self.assertEqual(sockets[0].sent, [b"b1 readreg mems.dband\r\n"])
+        self.assertEqual(sockets[1].sent, [b"b1 readreg mems.band\r\n"])
+        with self.assertRaises(ValueError):
+            client.read("192.0.2.15", "mems.band", -1)
+
+
+class BoardBandAdapterTests(unittest.TestCase):
+    def adapter(self):
+        adapter = SantecOpticalSwitch(
+            band_client=MagicMock(),
+            firmware_client=MagicMock(),
+            cli_router=MagicMock(),
+            boards_client=boards_client(parse_switch_boards(CAPTURED_REPLY)),
+        )
+        adapter.instrument = MagicMock()
+        adapter.model = "OSX-150"
+        adapter.get_ip_address = MagicMock(return_value="192.0.2.15")
+        return adapter
+
+    def test_band_reads_go_only_to_scanned_memsx_boards(self):
+        adapter = self.adapter()
+        adapter._band_client.detect.side_effect = lambda address, board: (
+            CURRENT_C if board == 2 else DEFAULT_ONLY_O
+        )
+        results = adapter.get_board_band_states((0, 1, 2, 7))
+        self.assertIsInstance(results[0], BandConnectionError)  # OPTx main selector
+        self.assertIn("MEMSx", str(results[0]))
+        self.assertIsInstance(results[7], BandConnectionError)  # not scanned
+        self.assertEqual(results[1], DEFAULT_ONLY_O)
+        self.assertEqual(results[2], CURRENT_C)
+        self.assertEqual(
+            [call.args[1] for call in adapter._band_client.detect.call_args_list], [1, 2]
+        )
+        adapter._band_client.write.assert_not_called()
+
+    def test_current_band_readback_for_one_board(self):
+        adapter = self.adapter()
+        adapter._band_client.read.return_value = 1
+        self.assertEqual(adapter.read_board_current_band(3), 1)
+        adapter._band_client.read.assert_called_once_with("192.0.2.15", "mems.band", 3)
+        with self.assertRaises(BandConnectionError):
+            adapter.read_board_current_band(0)
+
+
+class MultiSwitchRunDomainTests(unittest.TestCase):
+    def test_boards_for_planned_channels(self):
+        _repositories, _unit, assignments, _serials = saved_setup()
+        self.assertEqual(boards_for_channels(assignments, None), [1, 2, 3, 4])
+        self.assertEqual(boards_for_channels(assignments, [5, 40]), [1, 3])
+
+    def test_band_resolution_rules(self):
+        readings = readings_for({1: CURRENT_O, 2: DEFAULT_ONLY_O, 3: "timed out"})
+        self.assertEqual(resolve_switch_band(readings[1], confirmed=False, manual_band=None),
+                         ("O band", SOURCE_CLI_READBACK))
+        self.assertIsNone(resolve_switch_band(readings[2], confirmed=False, manual_band=None))
+        self.assertEqual(resolve_switch_band(readings[2], confirmed=True, manual_band=None),
+                         ("O band", SOURCE_CONFIRMED_BOOT))
+        # An unavailable reading is never treated as default-only.
+        self.assertIsNone(resolve_switch_band(readings[3], confirmed=True, manual_band=None))
+        self.assertEqual(resolve_switch_band(readings[3], confirmed=False, manual_band="C band"),
+                         ("C band", SOURCE_MANUAL))
+
+    def test_snapshots_summary_and_expectations(self):
+        _repositories, _unit, assignments, serials = saved_setup()
+        readings = readings_for({1: CURRENT_O, 2: CURRENT_C, 3: DEFAULT_ONLY_O, 4: "timed out"})
+        bands = {
+            1: ("O band", SOURCE_CLI_READBACK),
+            2: ("C band", SOURCE_CLI_READBACK),
+            3: ("O band", SOURCE_CONFIRMED_BOOT),
+            4: ("O band", SOURCE_MANUAL),
+        }
+        specs = build_run_switch_specs(assignments, serials, bands, readings, "AT", NOW)
+        self.assertEqual([item.cli_board_number for item in specs], [0, 1, 2, 3, 4])
+        self.assertIsNone(specs[0].run_band)
+        self.assertEqual(specs[2].band_evidence["capability"], "current_and_default")
+        self.assertEqual(specs[2].band_evidence["board"], "b2")
+        self.assertEqual(specs[4].band_evidence["detection_error"], "timed out")
+        self.assertEqual(specs[1].firmware["version"], "01.00.00")
+        self.assertEqual(run_band_summary(specs), "Mixed")
+        self.assertEqual(run_band_summary(specs[:2]), "O band")
+        self.assertEqual(
+            band_expectations(specs),
+            (SwitchBandExpectation(1, 1, 18, "O band"), SwitchBandExpectation(2, 19, 36, "C band")),
+        )
+
+    def test_continuation_conflicts(self):
+        _repositories, _unit, assignments, serials = saved_setup()
+        bands = {board: ("O band", SOURCE_CLI_READBACK) for board in (1, 2, 3, 4)}
+        readings = readings_for({board: CURRENT_O for board in (1, 2, 3, 4)})
+        previous = build_run_switch_specs(assignments, serials, bands, readings, "AT", NOW)
+        self.assertEqual(continuation_conflicts(previous, assignments, bands), [])
+        changed = {**bands, 2: ("C band", SOURCE_CLI_READBACK)}
+        self.assertIn("b2 is in C band", continuation_conflicts(previous, assignments, changed)[0])
+        self.assertIn("setup changed", continuation_conflicts(previous, assignments[:-1], bands)[0])
+
+
+class MultiSwitchRunStartTests(unittest.TestCase):
+    def setUp(self):
+        self.repositories, self.unit, self.assignments, self.serials = saved_setup()
+        self.workflow = DatabasePrimaryRunWorkflow(
+            self.repositories, lambda: SimpleNamespace(ready=True)
+        )
+
+    def start(self, **overrides):
+        args = dict(
+            unit_spec=UnitSpec("19300", "OSX-150-1A-072-9-FA-00B-6F", 72, "OSX-150"),
+            switch_spec=SwitchSpec("typed-by-operator", "OSX-150", 72),
+            installed_by="AT", initial_channel_map={c: c for c in range(1, 73)},
+            tested_by="AT", wavelength_mode="SM", operating_band="Mixed",
+            application_version="test", measurement_hardware={}, limit_snapshot={},
+            part_number_snapshot="OSX-150-1A-072-9-FA-00B-6F", front_panel_channel_count=72,
+        )
+        args.update(overrides)
+        return self.workflow.start_new_run(**args)
+
+    def specs(self):
+        bands = {1: ("O band", SOURCE_CLI_READBACK), 2: ("C band", SOURCE_CLI_READBACK),
+                 3: ("O band", SOURCE_CLI_READBACK), 4: ("O band", SOURCE_CLI_READBACK)}
+        readings = readings_for({1: CURRENT_O, 2: CURRENT_C, 3: CURRENT_O, 4: CURRENT_O})
+        return build_run_switch_specs(self.assignments, self.serials, bands, readings, "AT", NOW)
+
+    def test_run_is_anchored_on_main_selector_with_snapshots(self):
+        context = self.start(run_switches=self.specs())
+        self.assertEqual(context.run.assignment_id, self.assignments[0].assignment_id)
+        self.assertEqual(context.run.run_number, 2)  # after the placeholder-era run
+        self.assertEqual(context.run.operating_band, "Mixed")
+        self.assertTrue(context.is_multi_switch)
+        self.assertEqual([item.cli_board_number for item in context.run_switches], [0, 1, 2, 3, 4])
+        # The operator-typed "Switch serial" is not recorded as a switch.
+        self.assertIsNone(self.repositories.get_by_serial("typed-by-operator"))
+        owner = run_switch_for_port(context.run_switches, 40)
+        self.assertEqual((owner.cli_board_number, owner.local_port_for(40)), (3, 4))
+        record = self.workflow.measurements.commit(self.workflow.measurements.prepare_measurement(
+            run_id=context.run.run_id, logical_channel=40, physical_port=40,
+            wavelength_1_nm=1310, wavelength_1_il_db=.5, wavelength_2_nm=1550,
+            wavelength_2_il_db=.6, reference_snapshot={"r": 1}, written_by="AT",
+            run_switch_id=owner.run_switch_id, local_port=4,
+        ))
+        self.assertEqual(record.local_port, 4)
+        reloaded = self.workflow.load_run(context.run.run_id)
+        self.assertEqual(len(reloaded.run_switches), 5)
+
+    def test_multi_switch_unit_never_uses_the_single_switch_path(self):
+        with self.assertRaises(MultiSwitchSetupRequiredError):
+            self.start(operating_band="O band", allow_new_hardware_pairing=True)
+        self.assertEqual(len(self.repositories.active_for_unit(self.unit.unit_id)), 5)
+
+    def test_stale_snapshots_are_rejected(self):
+        from dataclasses import replace
+
+        specs = self.specs()
+        stale = (replace(specs[0], assignment_id=999),) + specs[1:]
+        with self.assertRaises(Exception):
+            self.start(run_switches=stale)
+
+
+class WorkerSwitchBandCheckTests(unittest.TestCase):
+    def worker(self, readback):
+        worker = MeasurementWorker.__new__(MeasurementWorker)
+        worker.expected_operating_band = None
+        worker.expected_switch_bands = (
+            SwitchBandExpectation(1, 1, 18, "O band"),
+            SwitchBandExpectation(2, 19, 36, "C band"),
+        )
+        worker.switch = MagicMock()
+        worker.switch.read_board_current_band.side_effect = readback
+        return worker
+
+    def test_only_the_owning_switch_is_checked(self):
+        worker = self.worker(lambda board: {1: 0, 2: 1}[board])
+        worker._verify_run_band(20)
+        worker.switch.read_board_current_band.assert_called_once_with(2)
+        worker._verify_run_band(50)  # b3/b4 had no readback: not checked
+        self.assertEqual(worker.switch.read_board_current_band.call_count, 1)
+        worker.switch.read_current_band.assert_not_called()
+
+    def test_mismatch_and_read_failure_block_the_save(self):
+        worker = self.worker(lambda board: 0)
+        with self.assertRaises(BandVerificationError) as raised:
+            worker._verify_run_band(20)
+        self.assertEqual(raised.exception.expected, "C band on b2")
+        self.assertEqual(raised.exception.actual, "O band on b2")
+        worker = self.worker(OSError("timed out"))
+        with self.assertRaises(BandVerificationError) as raised:
+            worker._verify_run_band(5)
+        self.assertIsNone(raised.exception.actual)
+
+
+class MultiSwitchBandDialogTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PyQt5.QtWidgets import QApplication
+
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_one_dialog_confirms_default_only_and_manual_switches(self):
+        from ui.multi_switch_run_workflow import MultiSwitchBandDialog, MultiSwitchSetup
+
+        repositories, unit, assignments, serials = saved_setup()
+        setup = MultiSwitchSetup(unit, assignments, serials)
+        readings = readings_for({1: CURRENT_O, 2: DEFAULT_ONLY_O, 3: "timed out"})
+        dialog = MultiSwitchBandDialog(setup, [1, 2, 3], readings, "C band")
+        self.assertFalse(dialog.boot_confirmation.isHidden())
+        self.assertFalse(dialog.manual_confirmation.isHidden())
+        self.assertEqual(dialog.bands(), {1: ("O band", SOURCE_CLI_READBACK), 3: ("C band", SOURCE_MANUAL)})
+        dialog.boot_confirmation.setChecked(True)
+        self.assertEqual(dialog.bands()[2], ("O band", SOURCE_CONFIRMED_BOOT))
+
+
+
+class MainWindowMultiSwitchTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PyQt5.QtWidgets import QApplication
+
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_setup_detection_readings_and_snapshot_preparation(self):
+        from unittest.mock import patch
+
+        from ilm_app import MainWindow
+        from PyQt5.QtWidgets import QDialog
+
+        repositories, unit, assignments, serials = saved_setup()
+        workflow = DatabasePrimaryRunWorkflow(repositories, lambda: SimpleNamespace(ready=True))
+        window = MainWindow(database_workflow=workflow)
+        self.addCleanup(window.close)
+        window.hardware_main_board_serial.setText("unknown")
+        self.assertIsNone(window._multi_switch_setup_for_start())
+        window.hardware_main_board_serial.setText(unit.main_board_serial)
+        setup = window._multi_switch_setup_for_start()
+        self.assertEqual(setup.main_selector.cli_board_number, 0)
+
+        window._multi_switch_pending_start = ([1, 20], False, (1, 2))
+        window._multi_switch_band_op = "op"
+        with patch("ui.multi_switch_run_workflow.QTimer.singleShot"):
+            window._switch_board_bands_finished(
+                "op", {1: CURRENT_O, 2: BandConnectionError("192.0.2.15", "timeout")}, None
+            )
+        self.assertTrue(window._multi_switch_band_fresh)
+        self.assertTrue(window._multi_switch_readings[2].unavailable)
+
+        def accept(dialog):
+            dialog.manual_confirmation.setChecked(True)
+            dialog._manual[2].setCurrentText("C band")
+            return QDialog.Accepted
+
+        with patch("ui.multi_switch_run_workflow.MultiSwitchBandDialog.exec_", accept):
+            result = window._prepare_multi_switch_run("new", False, [1, 20], setup)
+        self.assertEqual(result, ("new", False))
+        self.assertTrue(window._multi_switch_active_run)
+        self.assertEqual(window._multi_switch_operating_band(), "Mixed")
+        self.assertEqual(
+            window._multi_switch_expectations, (SwitchBandExpectation(1, 1, 18, "O band"),)
+        )
+        b2 = next(item for item in window._multi_switch_run_switches if item.cli_board_number == 2)
+        self.assertEqual(b2.band_evidence["source"], SOURCE_MANUAL)
+        self.assertFalse(window._active_band_readback)
+        self.assertEqual(window._run_band_evidence["run_band"], "Mixed")
+
+
+if __name__ == "__main__":
+    unittest.main()

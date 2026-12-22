@@ -1284,6 +1284,59 @@ class SantecOpticalSwitch:
                         )
             return SwitchBoardScanResult(layout, firmware, errors)
 
+    def _memsx_board(self, address: str, board_number: int):
+        """Return the scanned MEMSx board, or raise: band commands go to no other board."""
+        layout = self._read_board_layout(address)
+        if layout.inventory is None:
+            raise BandConnectionError(address, layout.blocking_message())
+        board = next(
+            (item for item in layout.inventory.boards if item.number == int(board_number)),
+            None,
+        )
+        if board is None:
+            raise BandConnectionError(address, "Board b%d is not in the latest scan." % int(board_number))
+        if not board.is_mems:
+            raise BandConnectionError(
+                address, "b%d is %s; band registers apply only to MEMSx boards." % (board.number, board.board_type)
+            )
+        return board
+
+    def get_board_band_states(self, board_numbers) -> dict:
+        """Read band registers of MEMSx boards; never raises per board.
+
+        Returns ``{board: SwitchBandState | Exception}``. USB/VISA failures
+        while reading the IP still propagate.
+        """
+        with self._routing_lock:
+            self._require_connection()
+            if self.model != "OSX-150":
+                raise ValueError("CLI band queries are available only for OSX-150.")
+            address = self.get_ip_address()
+            results = {}
+            for number in board_numbers:
+                try:
+                    self._memsx_board(address, number)
+                    results[int(number)] = self._band_client.detect(address, int(number))
+                except (OSError, ValueError, RuntimeError) as error:
+                    results[int(number)] = error
+                    self._trace(
+                        "switch_board_band_read",
+                        device_category="optical_switch",
+                        network_address=address,
+                        details="b%d" % int(number),
+                        error_message=str(error)[:500],
+                        status="error",
+                    )
+            return results
+
+    def read_board_current_band(self, board_number: int) -> int:
+        """Read one MEMSx board's current band for save-time verification."""
+        with self._routing_lock:
+            self._require_connection()
+            address = self.get_ip_address()
+            self._memsx_board(address, board_number)
+            return self._band_client.read(address, "mems.band", int(board_number))
+
     def set_physical_port(self, physical_port: int, maximum_port: int = 64):
         """Route one physical port through the isolated engineering CLI.
 

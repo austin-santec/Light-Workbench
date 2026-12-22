@@ -52,6 +52,7 @@ class HardwareRunRequest:
     persistence_run_id: int | None = None
     effective_channel_map: Mapping[int, int] | None = None
     expected_operating_band: str | None = None
+    expected_switch_bands: Sequence | None = None
 
 
 class HardwareRunController(QObject):
@@ -155,6 +156,7 @@ class HardwareRunController(QObject):
                 persistence_run_id=request.persistence_run_id,
                 effective_channel_map=request.effective_channel_map,
                 expected_operating_band=request.expected_operating_band,
+                expected_switch_bands=request.expected_switch_bands,
             )
             thread = QThread(self)
             worker.moveToThread(thread)

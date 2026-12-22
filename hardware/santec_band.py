@@ -17,10 +17,21 @@ class UnsupportedBandRegister(ValueError):
 class SantecBandClient(SantecCliTransport):
     response_event = "switch_cli_band_response"
 
-    def read(self, address: str, register: str) -> int:
+    def read(self, address: str, register: str, board_number: int | None = None) -> int:
+        """Read a band register, unprefixed or from one board (``b<N> readreg ...``).
+
+        Board-prefixed reads match the 2026-12-21 capture (``b1 readreg
+        mems.band`` / ``mems.dband``). Board-prefixed writes are not captured
+        and are not offered here.
+        """
         if register not in ("mems.band", "mems.dband"):
             raise ValueError("Unsupported band register.")
         command = "readreg " + register
+        if board_number is not None:
+            number = int(board_number)
+            if number < 0 or number > 999:
+                raise ValueError("Invalid board number.")
+            command = "b%d %s" % (number, command)
         body, status = self._split_response(self._exchange(address, command))
         text = self._text(body)
         unsupported = re.search(
@@ -42,13 +53,15 @@ class SantecBandClient(SantecCliTransport):
             raise ValueError("Unrecognized %s response: %s" % (register, text))
         return int(re.fullmatch(pattern, lines[0]).group(1))
 
-    def detect(self, address: str) -> SwitchBandState:
+    def detect(self, address: str, board_number: int | None = None) -> SwitchBandState:
         try:
-            default = self.read(address, "mems.dband")
+            default = self.read(address, "mems.dband", board_number)
         except UnsupportedBandRegister:
-            return SwitchBandState("default_only", self.read(address, "mems.band"), address=address)
+            return SwitchBandState(
+                "default_only", self.read(address, "mems.band", board_number), address=address
+            )
         return SwitchBandState(
-            "current_and_default", default, self.read(address, "mems.band"), address
+            "current_and_default", default, self.read(address, "mems.band", board_number), address
         )
 
     def write(self, address: str, state: SwitchBandState, target: str, value: int) -> SwitchBandState:

@@ -39,6 +39,7 @@ class HardwareConnectionManager(QObject):
     switch_band_operation_finished = pyqtSignal(str, str, object, object)
     switch_firmware_query_finished = pyqtSignal(str, object, object)
     switch_board_scan_finished = pyqtSignal(str, object, object)
+    switch_board_bands_finished = pyqtSignal(str, object, object)
     measurement_remote_mode_finished = pyqtSignal(object)
 
     def __init__(self, hardware_factory: HardwareFactory, parent=None, support_logger=None):
@@ -260,6 +261,30 @@ class HardwareConnectionManager(QObject):
             if not callable(getattr(device, "scan_switch_boards", None)):
                 raise ValueError("The connected switch does not support board scans.")
             return self.invoke(capability, token, "scan_switch_boards")
+        finally:
+            self._release(capability, token)
+
+    def request_switch_board_bands(self, operation_id: str, board_numbers) -> Future:
+        """Read band registers of the given MEMSx boards for a multi-switch run."""
+        boards = tuple(int(number) for number in board_numbers)
+        future = self._submit(self._read_switch_board_bands, boards)
+
+        def notify(completed):
+            try:
+                result, error = completed.result(), None
+            except Exception as caught:
+                result, error = None, caught
+            self.switch_board_bands_finished.emit(operation_id, result, error)
+
+        future.add_done_callback(notify)
+        return future
+
+    def _read_switch_board_bands(self, boards):
+        token = object()
+        capability = HardwareCapability.OPTICAL_SWITCH
+        self._acquire(capability, token, "Switch board bands", connect_if_needed=False)
+        try:
+            return self.invoke(capability, token, "get_board_band_states", boards)
         finally:
             self._release(capability, token)
 
@@ -776,7 +801,7 @@ class HardwareConnectionManager(QObject):
         except Exception as error:
             # A rejected/unsupported CLI register or TCP failure must not tear
             # down the otherwise usable USB/SCPI connection (manual fallback).
-            if method_name not in {"get_band_state", "change_band", "read_current_band", "get_cli_firmware", "get_connection_metadata", "scan_switch_boards"} or getattr(
+            if method_name not in {"get_band_state", "change_band", "read_current_band", "get_cli_firmware", "get_connection_metadata", "scan_switch_boards", "get_board_band_states", "read_board_current_band"} or getattr(
                 error, "communication_failure", False
             ):
                 self._mark_failed(capability, device, error)
@@ -1213,6 +1238,9 @@ class ManagedOpticalSwitch(_ManagedDevice):
 
     def read_current_band(self) -> int:
         return self._invoke("read_current_band")
+
+    def read_board_current_band(self, board_number: int) -> int:
+        return self._invoke("read_board_current_band", board_number)
 
     def set_trace_metadata(self, **metadata):
         if not self._acquired:

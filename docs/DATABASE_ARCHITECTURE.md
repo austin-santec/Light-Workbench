@@ -364,7 +364,20 @@ writes it: rows are matched to active assignments by physical switch serial;
 a changed board serial on a matched switch is a board-only replacement unless
 the operator picks "Correct setup"; an unlisted switch ends with the operator's
 reason; a single-switch record is ended with "Replaced by per-switch setup"
-and optional per-switch attestations. Run start and COC use are later slices.
+and optional per-switch attestations. COC use is a later slice (2d).
+
+Run start (Stage 2c): when the unit's primary active assignment is a
+`main_selector`, `DatabasePrimaryRunWorkflow.start_new_run` never resolves,
+installs or replaces an assignment from the operator's "Switch serial"; it
+requires `run_switches` (else `MultiSwitchSetupRequiredError`), anchors the run
+on the main selector and writes one `IL_RUN_SWITCHES` row per active switch.
+Each banded row's `band_evidence_json.source` is `cli_readback`,
+`operator_confirmed_boot` or `manual_selection`. `IL_RUNS.operating_band` is
+the common band or `Mixed`. `DatabaseRunContext.run_switches` carries the
+snapshots; customer measurements are saved with the owning `run_switch_id`
+and `local_port`. Continue/retest requires the same active assignments and
+no per-switch band change, otherwise the operator is offered a new run; a run
+recorded before the unit's Switch Setup cannot be continued as multi-switch.
 
 - `UNIT_SWITCH_ASSIGNMENTS.switch_role` is `single` (existing rows, default),
   `main_selector` (board 0, no channels) or `channel_serving` (board above 0,

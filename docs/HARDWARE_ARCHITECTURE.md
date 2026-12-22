@@ -381,6 +381,19 @@ USB/VISA failures while reading the IP) and runs on the hardware executor via
 `HardwareConnectionManager.request_switch_board_scan`, which emits
 `switch_board_scan_finished`. It sends no band, write or route command.
 
+**Per-switch band reads (Stage 2c).** `SantecBandClient.read/detect` take an
+optional board number and then send `b<N> readreg mems.dband|mems.band`, the
+captured form (`b1 readreg mems.band` -> `0`, `b0`/`b1 readreg mems.dband` ->
+`Error: Invalid register address`). The adapter's `get_board_band_states`
+reads only MEMSx boards named by the latest `boards` scan (b0/OPTx and
+unscanned boards get a per-board error and no command) and never raises per
+board; `read_board_current_band(N)` is the save-time readback. Neither is in
+the manager's `_mark_failed` path. Board-prefixed band *writes* are not
+offered: no `writereg` reply has been captured. Multi-board routing
+(`b0 writereg mot.gotoch <output>` then `bN writereg mems.ch <local>`, user
+decision D8) is **not implemented**; `set_physical_port` still refuses
+multi-board units, so a multi-switch run stops at its first route.
+
 The `boards` reply format and the `Invalid register address` replies come from
 one read-only capture on 2026-12-21. Packet framing of `boards` across
 firmware versions, its reply on single-switch units, and the packaged workflow
